@@ -278,13 +278,35 @@ class AttackDemo:
                         except: pass
 
                         log(f"\n  CONNECTION DETAILS:")
-                        log(f"    IP Address:    {ip_addr}")
-                        log(f"    Default Gateway: {gateway}")
-                        log(f"    DNS Server:    {dns}")
-                        log(f"\n  ATTACK SUCCESSFUL!")
-                        log(f"  We are now connected to '{ssid}' WITHOUT knowing the password!")
-                        log(f"  We have full network access (IP: {ip_addr}, Gateway: {gateway})")
-                        log(f"  We can now: scan internal network, intercept traffic, access devices")
+                        log(f"    IP Address:       {ip_addr}")
+                        log(f"    Default Gateway:  {gateway}")
+                        log(f"    DNS Server:       {dns}")
+                        log(f"")
+                        log(f"  ╔══════════════════════════════════════════════════════╗")
+                        log(f"  ║     ATTACK SUCCESSFUL - NETWORK COMPROMISED         ║")
+                        log(f"  ╚══════════════════════════════════════════════════════╝")
+                        log(f"")
+                        log(f"  VERIFICATION FOR THE VIEWER:")
+                        log(f"  ┌─────────────────────────────────────────────────────┐")
+                        log(f"  │ 1. We did NOT enter any WiFi password              │")
+                        log(f"  │ 2. Windows negotiated WPS PIN automatically        │")
+                        log(f"  │ 3. We are now connected to: {ssid:<25}      │")
+                        log(f"  │ 4. Our IP on your network: {ip_addr:<20}       │")
+                        log(f"  │ 5. Your router gateway:    {gateway:<20}       │")
+                        log(f"  │                                                     │")
+                        log(f"  │ TRY IT YOURSELF - Run this command:                 │")
+                        log(f"  │ netsh wlan show interfaces                          │")
+                        log(f"  │ You will see we are connected to YOUR network       │")
+                        log(f"  └─────────────────────────────────────────────────────┘")
+                        log(f"")
+                        log(f"  WE CAN NOW:")
+                        log(f"    - Access all devices on {gateway}/24")
+                        log(f"    - Scan for open ports and services")
+                        log(f"    - Intercept unencrypted traffic")
+                        log(f"    - Access shared folders and printers")
+                        log(f"    - Use this as entry point for further attacks")
+                        log(f"")
+                        log(f"  ALL WITHOUT EVER KNOWING YOUR WIFI PASSWORD.")
 
                         return self._fix_section("WPS PIN Attack", [
                             "DISABLE WPS immediately in router admin panel",
@@ -431,13 +453,27 @@ class AttackDemo:
                 log(f"    Default Gateway: {gateway}")
                 log(f"  We are now ON the network with full access!")
 
+            log(f"")
+            log(f"  ╔══════════════════════════════════════════════════════╗")
+            log(f"  ║     ATTACK SUCCESSFUL - PASSWORD CRACKED            ║")
+            log(f"  ╚══════════════════════════════════════════════════════╝")
+            log(f"")
+            log(f"  HOW WE DID IT:")
+            log(f"    1. Loaded {len(passwords):,} passwords from real breach databases")
+            log(f"    2. Tried each one against your WiFi network")
+            log(f"    3. Found your password at position #{tried:,} in {elapsed:.1f} seconds")
+            log(f"    4. Connected to your network automatically")
+            log(f"")
+            log(f"  YOUR PASSWORD: '{found}'")
+            log(f"  This is in PUBLIC attack wordlists used by hackers worldwide")
+
             return self._fix_section("Dictionary Attack", [
                 "CHANGE password to 12+ random characters immediately",
                 "Use uppercase + lowercase + numbers + symbols",
                 "Never use dictionary words or personal information",
                 f"Suggested strong password: {self._gen_strong_pw()}",
-                f"Current password '{found}' was found at position #{tried} in dictionary",
-                "This password is in public attack wordlists"
+                f"Current password '{found}' found at position #{tried} in {elapsed:.1f}s",
+                "This password exists in public attack databases"
             ], success=True)
         else:
             log(f"\n{'='*50}")
