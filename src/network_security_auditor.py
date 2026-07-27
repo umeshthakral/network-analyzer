@@ -12,6 +12,7 @@ import os
 import re
 import math
 import hashlib
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 import threading
@@ -374,34 +375,70 @@ QUICK START: Click 'Scan WiFi Networks' in the sidebar to begin.
         tk.Label(dialog, text="Download real password dictionaries used by attackers:",
                  font=("Arial", 10), bg="#34495e", fg="#bdc3c7").pack()
 
+        # Show DB stats
+        stats = self.wordlist_manager.get_stats()
+        tk.Label(dialog, text=f"Database: {stats['total']:,} unique passwords | {len(stats['sources'])} sources",
+                 font=("Arial", 10, "bold"), bg="#34495e", fg="#2ecc71").pack(pady=5)
+
+        if stats['sources']:
+            tk.Label(dialog, text="Imported sources:", font=("Arial", 9),
+                    bg="#34495e", fg="#bdc3c7").pack()
+            for src_name, count, updated in stats['sources']:
+                tk.Label(dialog, text=f"  • {src_name}: {count:,} passwords (updated: {updated})",
+                        font=("Arial", 9), bg="#34495e", fg="#95a5a6").pack()
+
+        tk.Label(dialog, text="\nDownload password dictionaries:", font=("Arial", 11, "bold"),
+                bg="#34495e", fg="#ecf0f1").pack(pady=(10,5))
+
         sources = [
-            ("SecLists Top 10,000", "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/Common-Credentials/10k-most-common.txt", "10k.txt"),
-            ("SecLists Top 100,000", "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/Common-Credentials/100k-most-common.txt", "100k.txt"),
-            ("SecLists Top 1 Million", "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/Common-Credentials/10-million-password-list-top-1000000.txt", "1m.txt"),
-            ("DarkWeb 2017 Top 10,000", "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/darkweb2017-top10000.txt", "darkweb10k.txt"),
-            ("Common WiFi Passwords", "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/WiFi-Cracking/README.md", "wifi.txt"),
+            ("SecLists Top 10K", "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/Common-Credentials/10k-most-common.txt", "SecLists-10K"),
+            ("SecLists Top 100K", "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/Common-Credentials/100k-most-common.txt", "SecLists-100K"),
+            ("SecLists Top 1M", "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/Common-Credentials/10-million-password-list-top-1000000.txt", "SecLists-1M"),
+            ("DarkWeb 2017 Top 10K", "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/darkweb2017-top10000.txt", "DarkWeb-2017"),
         ]
 
-        def download_source(name, url, filename):
-            self.append_results(f"\n⬇️  Downloading {name}...")
+        def download_source(name, url, source_name):
+            self.append_results(f"\n⬇️  {name}...")
             def w():
                 try:
-                    count = self.wordlist_manager.download_wordlist(url, filename, self.append_results)
-                    self.append_results(f"   ✅ Loaded {count} passwords from {name}")
-                    self.update_status(f"Downloaded {name}: {count} passwords")
+                    count = self.wordlist_manager.download_wordlist(url, source_name, self.append_results)
+                    self.append_results(f"   ✅ DB now has {count:,} passwords")
+                    self.update_status(f"Imported {name}")
                 except Exception as e:
                     self.append_results(f"   ❌ Failed: {str(e)[:100]}")
                     self.update_status(f"Failed: {name}")
             threading.Thread(target=w, daemon=True).start()
 
-        for name, url, filename in sources:
+        def update_source(name, url, source_name):
+            self.append_results(f"\n🔄 Updating {name}...")
+            def w():
+                try:
+                    count = self.wordlist_manager.update_source(source_name, self.append_results)
+                    self.append_results(f"   ✅ Updated: {count:,} passwords")
+                    self.update_status(f"Updated {name}")
+                except Exception as e:
+                    self.append_results(f"   ❌ Failed: {str(e)[:100]}")
+                    self.update_status(f"Update failed: {name}")
+            threading.Thread(target=w, daemon=True).start()
+
+        for name, url, source_name in sources:
             btn_frame = tk.Frame(dialog, bg="#34495e")
-            btn_frame.pack(fill=tk.X, padx=20, pady=3)
+            btn_frame.pack(fill=tk.X, padx=20, pady=2)
+
+            # Check if already imported
+            already = any(s[0] == source_name for s in stats['sources'])
+
             tk.Label(btn_frame, text=name, font=("Arial", 10),
-                    bg="#34495e", fg="#ecf0f1", width=25, anchor=tk.W).pack(side=tk.LEFT)
-            tk.Button(btn_frame, text="⬇️ Download",
-                     command=lambda n=name, u=url, f=filename: download_source(n, u, f),
-                     font=("Arial", 9), bg="#3498db", fg="white", padx=10).pack(side=tk.RIGHT)
+                    bg="#34495e", fg="#ecf0f1", width=20, anchor=tk.W).pack(side=tk.LEFT)
+
+            if already:
+                tk.Button(btn_frame, text="🔄 Update",
+                         command=lambda n=name, u=url, s=source_name: update_source(n, u, s),
+                         font=("Arial", 9), bg="#f39c12", fg="white", padx=8).pack(side=tk.RIGHT)
+            else:
+                tk.Button(btn_frame, text="⬇️ Import",
+                         command=lambda n=name, u=url, s=source_name: download_source(n, u, s),
+                         font=("Arial", 9), bg="#3498db", fg="white", padx=8).pack(side=tk.RIGHT)
 
         tk.Label(dialog, text="\nOr load a local wordlist file:",
                  font=("Arial", 10), bg="#34495e", fg="#bdc3c7").pack(pady=(10,0))
@@ -1923,95 +1960,209 @@ class ActivePasswordRecovery:
 # =============================================================================
 
 class WordlistManager:
+    """SQLite-backed password wordlist database for efficient storage and querying"""
+
     def __init__(self, wordlist_dir):
         self.wordlist_dir = wordlist_dir
-        self.passwords = []
-        self._load_cached()
+        os.makedirs(wordlist_dir, exist_ok=True)
+        self.db_path = os.path.join(wordlist_dir, 'passwords.db')
+        self._init_db()
 
-    def _load_cached(self):
-        """Load all cached wordlist files"""
-        self.passwords = []
-        if os.path.exists(self.wordlist_dir):
-            for f in sorted(os.listdir(self.wordlist_dir)):
-                if f.endswith('.txt'):
-                    fp = os.path.join(self.wordlist_dir, f)
-                    try:
-                        with open(fp, 'r', encoding='utf-8', errors='ignore') as fh:
-                            count = 0
-                            for line in fh:
-                                pw = line.strip()
-                                if pw and len(pw) >= 8:  # WiFi min is 8 chars
-                                    self.passwords.append(pw)
-                                    count += 1
-                    except:
-                        pass
-        # Deduplicate while preserving order
-        seen = set()
-        self.passwords = [x for x in self.passwords if not (x in seen or seen.add(x))]
+    def _init_db(self):
+        """Initialize SQLite database with schema"""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS passwords (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    password TEXT NOT NULL UNIQUE,
+                    length INTEGER,
+                    source TEXT,
+                    date_added TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS sources (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL UNIQUE,
+                    url TEXT,
+                    password_count INTEGER DEFAULT 0,
+                    last_updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            ''')
+            conn.execute('CREATE INDEX IF NOT EXISTS idx_pw ON passwords(password)')
+            conn.execute('CREATE INDEX IF NOT EXISTS idx_len ON passwords(length)')
+            conn.commit()
 
     def count(self):
-        return len(self.passwords)
+        """Total unique passwords in DB"""
+        with sqlite3.connect(self.db_path) as conn:
+            return conn.execute('SELECT COUNT(*) FROM passwords').fetchone()[0]
 
-    def get_passwords(self):
-        if not self.passwords:
-            # Fallback minimal list
+    def get_passwords(self, limit=None):
+        """Get all passwords from DB"""
+        with sqlite3.connect(self.db_path) as conn:
+            if limit:
+                rows = conn.execute('SELECT password FROM passwords ORDER BY id LIMIT ?', (limit,)).fetchall()
+            else:
+                rows = conn.execute('SELECT password FROM passwords ORDER BY id').fetchall()
+            passwords = [r[0] for r in rows]
+
+        if not passwords:
             return ["12345678", "password", "admin", "qwerty123", "password123",
                     "123456789", "welcome", "letmein", "iloveyou", "sunshine"]
-        return self.passwords
+        return passwords
 
-    def download_wordlist(self, url, filename, log_callback=None):
-        """Download a wordlist from URL and cache it"""
+    def get_stats(self):
+        """Get DB statistics"""
+        with sqlite3.connect(self.db_path) as conn:
+            total = conn.execute('SELECT COUNT(*) FROM passwords').fetchone()[0]
+            sources = conn.execute('SELECT name, password_count, last_updated FROM sources ORDER BY name').fetchall()
+            lengths = conn.execute(
+                'SELECT length, COUNT(*) as cnt FROM passwords GROUP BY length ORDER BY cnt DESC LIMIT 5'
+            ).fetchall()
+        return {
+            'total': total,
+            'sources': sources,
+            'top_lengths': lengths
+        }
+
+    def download_wordlist(self, url, source_name, log_callback=None):
+        """Download wordlist from URL and import into SQLite DB"""
         def log(msg):
             if log_callback: log_callback(msg)
 
-        filepath = os.path.join(self.wordlist_dir, filename)
-
-        # Check if already downloaded
-        if os.path.exists(filepath):
-            log(f"   Already cached: {filename}")
-            self._load_cached()
-            return self.count()
+        # Check if source already imported
+        with sqlite3.connect(self.db_path) as conn:
+            existing = conn.execute('SELECT last_updated FROM sources WHERE name=?', (source_name,)).fetchone()
+            if existing:
+                log(f"   Source '{source_name}' already imported on {existing[0]}")
+                log(f"   Use 'Update' to refresh this source")
+                return self.count()
 
         log(f"   Fetching from: {url[:80]}...")
         try:
             req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-            with urllib.request.urlopen(req, timeout=30) as response:
+            with urllib.request.urlopen(req, timeout=60) as response:
                 data = response.read().decode('utf-8', errors='ignore')
 
-            # Save to cache
-            with open(filepath, 'w', encoding='utf-8') as f:
-                f.write(data)
+            lines = [l.strip() for l in data.splitlines() if l.strip() and len(l.strip()) >= 8]
+            log(f"   Downloaded {len(lines)} lines, importing to database...")
 
-            # Reload all passwords
-            self._load_cached()
-            log(f"   Downloaded {len(data.splitlines())} lines")
+            imported = self._import_passwords(lines, source_name, log)
+            log(f"   ✅ Imported {imported} unique passwords from {source_name}")
             return self.count()
 
         except urllib.error.HTTPError as e:
-            log(f"   HTTP Error {e.code}: {url}")
+            log(f"   HTTP Error {e.code}")
             raise
         except Exception as e:
             log(f"   Download failed: {str(e)[:80]}")
             raise
 
+    def update_source(self, source_name, log_callback=None):
+        """Re-download and update an existing source"""
+        def log(msg):
+            if log_callback: log_callback(msg)
+
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute('SELECT url FROM sources WHERE name=?', (source_name,)).fetchone()
+            if not row:
+                log(f"   Source '{source_name}' not found")
+                return 0
+
+            url = row[0]
+            # Delete old passwords from this source
+            conn.execute('DELETE FROM passwords WHERE source=?', (source_name,))
+            conn.execute('DELETE FROM sources WHERE name=?', (source_name,))
+            conn.commit()
+
+        log(f"   Updating '{source_name}' from {url[:80]}...")
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+            with urllib.request.urlopen(req, timeout=60) as response:
+                data = response.read().decode('utf-8', errors='ignore')
+
+            lines = [l.strip() for l in data.splitlines() if l.strip() and len(l.strip()) >= 8]
+            imported = self._import_passwords(lines, source_name, log)
+            log(f"   ✅ Updated: {imported} passwords from {source_name}")
+            return imported
+        except Exception as e:
+            log(f"   Update failed: {str(e)[:80]}")
+            raise
+
+    def _import_passwords(self, passwords, source_name, log_callback=None):
+        """Bulk import passwords into SQLite"""
+        def log(msg):
+            if log_callback: log_callback(msg)
+
+        imported = 0
+        batch = []
+        batch_size = 5000
+
+        with sqlite3.connect(self.db_path) as conn:
+            for pw in passwords:
+                batch.append((pw, len(pw), source_name))
+                if len(batch) >= batch_size:
+                    for item in batch:
+                        try:
+                            conn.execute(
+                                'INSERT OR IGNORE INTO passwords(password, length, source) VALUES(?,?,?)',
+                                item
+                            )
+                            if conn.total_changes > imported:
+                                imported += 1
+                        except:
+                            pass
+                    conn.commit()
+                    if log_callback:
+                        log(f"   Progress: {imported} imported...")
+                    batch = []
+
+            # Final batch
+            if batch:
+                for item in batch:
+                    try:
+                        conn.execute(
+                            'INSERT OR IGNORE INTO passwords(password, length, source) VALUES(?,?,?)',
+                            item
+                        )
+                        if conn.total_changes > imported:
+                            imported += 1
+                    except:
+                        pass
+                conn.commit()
+
+            # Record source
+            conn.execute(
+                'INSERT OR REPLACE INTO sources(name, url, password_count, last_updated) VALUES(?,?,?,?)',
+                (source_name, '', imported, datetime.now().strftime('%Y-%m-%d %H:%M:%S'))
+            )
+            conn.commit()
+
+        return imported
+
     def load_local_file(self, filepath):
-        """Load passwords from a local file"""
+        """Import passwords from a local file into DB"""
         if not os.path.exists(filepath):
             return 0
+        source_name = os.path.basename(filepath)
         try:
             with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
-                count = 0
-                for line in f:
-                    pw = line.strip()
-                    if pw and len(pw) >= 8:
-                        self.passwords.append(pw)
-                        count += 1
-            # Deduplicate
-            seen = set()
-            self.passwords = [x for x in self.passwords if not (x in seen or seen.add(x))]
-            return self.count()
+                lines = [l.strip() for l in f if l.strip() and len(l.strip()) >= 8]
+            return self._import_passwords(lines, source_name)
         except:
             return 0
+
+    def search_password(self, password):
+        """Check if password exists in DB"""
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute(
+                'SELECT password, source, date_added FROM passwords WHERE password=?',
+                (password,)
+            ).fetchone()
+            if row:
+                return {'password': row[0], 'source': row[1], 'date_added': row[2]}
+        return None
 
 
 # =============================================================================

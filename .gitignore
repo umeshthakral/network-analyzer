@@ -28,5 +28,5 @@ Thumbs.db
 *.log
 *.tmp
 
-# Downloaded wordlists (large files)
+# Downloaded wordlist database (large file)
 wordlists/
