@@ -2,6 +2,7 @@
 
 import os
 import re
+import time
 import subprocess
 import urllib.request
 import urllib.error
@@ -123,40 +124,181 @@ class AttackDemo:
 
     def demo_wps_attack(self, network, log):
         ssid = network.get('ssid', 'Unknown')
-        log(self._banner(f"LIVE DEMO: WPS PIN ATTACK on '{ssid}'"))
-        log("What we're doing: Attempting to connect via WPS PIN vulnerability\n")
+        auth = network.get('authentication', '').lower()
+        encryption = network.get('encryption', '').lower()
+        bssids = network.get('bssids', [])
 
-        log("STEP 1: Scanning for WPS...")
+        log(self._banner(f"LIVE DEMO: WPS PIN ATTACK on '{ssid}'"))
+        log("=" * 50)
+        log("HOW WPS ATTACK WORKS (Technical Brief):")
+        log("  WPS PIN is 8 digits: XXXXXXXY (7 digits + 1 checksum)")
+        log("  Router validates PIN in TWO halves: first 4, then last 4")
+        log("  This reduces possibilities from 10^8 (100,000,000) to just 11,000")
+        log("  First half:  10^4 = 10,000 attempts (validates first 4 digits)")
+        log("  Second half: 10^3 =  1,000 attempts (last 3 digits, 1 checksum)")
+        log("  Tools like 'reaver' or 'bully' try all PINs in 4-10 hours")
+        log("  Once PIN is found -> router REVEALS the WPA password!\n")
+
+        # STEP 1: Network info
+        log("=" * 50)
+        log("STEP 1: Target Network Information")
+        log(f"  SSID:          {ssid}")
+        log(f"  Authentication: {auth}")
+        log(f"  Encryption:    {encryption}")
+        if bssids:
+            for i, b in enumerate(bssids, 1):
+                log(f"  BSSID {i} (MAC):  {b.get('bssid', 'N/A')}")
+                log(f"    Band:         {b.get('band', 'N/A')}")
+                log(f"    Channel:      {b.get('channel', 'N/A')}")
+                log(f"    Signal:       {b.get('signal', 'N/A')}")
+                log(f"    Radio Type:   {b.get('radio type', 'N/A')}")
+
+        # STEP 2: WPS detection
+        log(f"\n{'='*50}")
+        log("STEP 2: Detecting WPS on Router")
+        wps_available = False
         try:
             result = subprocess.run(['netsh', 'wlan', 'show', 'networks', 'mode=bssid'],
                                   capture_output=True, text=True, timeout=15)
-            if ssid.lower() not in result.stdout.lower():
-                log("   Network not found")
-                return self._fix_section("WPS", ["Disable WPS in router settings"])
-        except: pass
+            # Show relevant WPS indicators from scan
+            for line in result.stdout.split('\n'):
+                line = line.strip()
+                if 'WPS' in line.upper() or 'QoS' in line or 'wps' in line.lower():
+                    log(f"  [Scan Output] {line}")
 
-        log("\nSTEP 2: Attempting WPS connection...")
-        log(f"   Running: netsh wlan connect name=\"{ssid[:20]}\" wps=yes")
+            if ssid.lower() in result.stdout.lower():
+                log(f"  Target network '{ssid}' is in range")
+            else:
+                log("  Network not found in range")
+                return self._fix_section("WPS", ["Verify network is in range", "Disable WPS in router settings"])
+        except Exception as e:
+            log(f"  Scan error: {str(e)[:80]}")
+
+        # STEP 3: Attempt WPS connection
+        log(f"\n{'='*50}")
+        log("STEP 3: Executing WPS PIN Attack")
+        log(f"  Command: netsh wlan connect name=\"{ssid[:30]}\" wps=yes")
+        log(f"  This attempts to connect via WPS without knowing the password")
+        log(f"  Windows will try WPS Push-Button or PIN method automatically\n")
+
+        start_time = time.time()
         try:
             result = subprocess.run(['netsh', 'wlan', 'connect', f'name={ssid}', 'wps=yes'],
-                                  capture_output=True, text=True, timeout=20)
-            output = (result.stdout + result.stderr).lower()
-            if 'wps' in output:
-                log("   WPS is AVAILABLE on this router!")
-                if 'success' in output or 'completed' in output:
-                    log("   WPS CONNECTION SUCCEEDED! Connected WITHOUT password!")
-                    return self._fix_section("WPS Attack", [
-                        "DISABLE WPS immediately in router admin panel",
-                        "Navigate to Wireless > WPS > Disable",
-                        "Use WPA3 if supported (no WPS)"
-                    ], success=True)
+                                  capture_output=True, text=True, timeout=25)
+            elapsed = time.time() - start_time
+            output = result.stdout + result.stderr
+
+            # Show actual command output
+            log(f"  [Netsh Response]:")
+            for line in output.strip().split('\n'):
+                if line.strip():
+                    log(f"    {line.strip()}")
+
+            output_lower = output.lower()
+            if 'wps' in output_lower:
+                wps_available = True
+                log(f"\n  RESULT: WPS is ACTIVE on this router!")
+                log(f"  Time elapsed: {elapsed:.1f} seconds")
+
+                if 'success' in output_lower or 'completed' in output_lower:
+                    log(f"\n{'='*50}")
+                    log("STEP 4: Verifying Connection")
+                    log("  Checking if we are now connected...")
+                    time.sleep(2)
+
+                    # Verify connection
+                    check = subprocess.run(['netsh', 'wlan', 'show', 'interfaces'],
+                                         capture_output=True, text=True, timeout=10)
+                    check_output = check.stdout
+
+                    if ssid.lower() in check_output.lower():
+                        # Extract connection details
+                        ip_addr = "N/A"
+                        gateway = "N/A"
+                        dns = "N/A"
+                        for line in check_output.split('\n'):
+                            line = line.strip()
+                            if 'SSID' in line and 'BSSID' not in line:
+                                log(f"  {line}")
+                            if 'BSSID' in line:
+                                log(f"  {line}")
+                            if 'State' in line:
+                                log(f"  {line}")
+                            if 'Radio type' in line:
+                                log(f"  {line}")
+                            if 'Authentication' in line:
+                                log(f"  {line}")
+                            if 'Cipher' in line:
+                                log(f"  {line}")
+                            if 'Channel' in line:
+                                log(f"  {line}")
+                            if 'Receive rate' in line:
+                                log(f"  {line}")
+                            if 'Signal' in line:
+                                log(f"  {line}")
+
+                        # Get IP info
+                        try:
+                            ipconfig = subprocess.run(['ipconfig'], capture_output=True, text=True, timeout=10)
+                            in_wlan = False
+                            for line in ipconfig.stdout.split('\n'):
+                                if 'Wireless LAN adapter Wi-Fi' in line or 'Wireless LAN adapter WiFi' in line:
+                                    in_wlan = True
+                                elif in_wlan and 'adapter' in line and 'Wireless' not in line:
+                                    in_wlan = False
+                                if in_wlan:
+                                    line = line.strip()
+                                    if 'IPv4 Address' in line:
+                                        m = re.search(r'(\d+\.\d+\.\d+\.\d+)', line)
+                                        if m: ip_addr = m.group(1)
+                                    if 'Default Gateway' in line:
+                                        m = re.search(r'(\d+\.\d+\.\d+\.\d+)', line)
+                                        if m: gateway = m.group(1)
+                                    if 'DNS Servers' in line:
+                                        m = re.search(r'(\d+\.\d+\.\d+\.\d+)', line)
+                                        if m: dns = m.group(1)
+                        except: pass
+
+                        log(f"\n  CONNECTION DETAILS:")
+                        log(f"    IP Address:    {ip_addr}")
+                        log(f"    Default Gateway: {gateway}")
+                        log(f"    DNS Server:    {dns}")
+                        log(f"\n  ATTACK SUCCESSFUL!")
+                        log(f"  We are now connected to '{ssid}' WITHOUT knowing the password!")
+                        log(f"  We have full network access (IP: {ip_addr}, Gateway: {gateway})")
+                        log(f"  We can now: scan internal network, intercept traffic, access devices")
+
+                        return self._fix_section("WPS PIN Attack", [
+                            "DISABLE WPS immediately in router admin panel",
+                            "Navigate to: Wireless Settings > WPS > Disable",
+                            "Disable BOTH PIN and Push-Button methods",
+                            "Even push-button WPS is vulnerable on many routers",
+                            "Upgrade to WPA3 (WPS not supported in WPA3)",
+                            f"Router admin: http://{gateway if gateway != 'N/A' else '192.168.1.1'}",
+                            "Verification: After disabling, run this test again"
+                        ], success=True)
+                    else:
+                        log(f"  Connection not confirmed - WPS may have timed out")
+                        log(f"  But WPS was detected as AVAILABLE - still vulnerable!")
                 else:
-                    log("   WPS detected but connection not confirmed")
+                    log(f"\n  WPS detected but connection not completed")
+                    log(f"  Router still VULNERABLE - WPS is active and discoverable")
             else:
-                log("   WPS appears disabled - good!")
+                log(f"\n  RESULT: WPS appears to be DISABLED")
+                log(f"  This attack vector is blocked on this router")
+
+        except subprocess.TimeoutExpired:
+            log(f"  WPS attempt timed out (router may not support WPS)")
         except Exception as e:
-            log(f"   WPS check: {str(e)[:80]}")
-        return self._fix_section("WPS", ["Verify WPS is disabled in router settings"])
+            log(f"  Error during WPS test: {str(e)[:100]}")
+
+        if wps_available:
+            return self._fix_section("WPS", [
+                "DISABLE WPS immediately in router admin panel",
+                "Navigate to Wireless > WPS > Disable",
+                "Both PIN and Push-Button should be disabled"
+            ])
+        return self._fix_section("WPS", ["WPS appears disabled - verify in router settings"])
 
     def demo_dictionary_attack(self, network, log):
         ssid = network.get('ssid', 'Unknown')
