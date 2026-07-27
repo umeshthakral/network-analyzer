@@ -466,6 +466,19 @@ class AttackDemo:
             log(f"")
             log(f"  YOUR PASSWORD: '{found}'")
             log(f"  This is in PUBLIC attack wordlists used by hackers worldwide")
+            log(f"")
+            log(f"  ┌─────────────────────────────────────────────────────────┐")
+            log(f"  │ TRY IT YOURSELF - Verify on this laptop:               │")
+            log(f"  │                                                         │")
+            log(f"  │ > netsh wlan show interfaces                            │")
+            log(f"  │   Shows we are connected to: {ssid:<25}          │")
+            log(f"  │                                                         │")
+            log(f"  │ > netsh wlan show profile name=\"{ssid[:20]}\" key=clear │")
+            log(f"  │   Shows the password in plain text (if saved)           │")
+            log(f"  │                                                         │")
+            log(f"  │ > ping {gateway}                                         │")
+            log(f"  │   Proves we have network access to your router          │")
+            log(f"  └─────────────────────────────────────────────────────────┘")
 
             return self._fix_section("Dictionary Attack", [
                 "CHANGE password to 12+ random characters immediately",
@@ -598,6 +611,14 @@ class AttackDemo:
             log(f"    - Remote access: RDP, VNC, remote support tools")
             log(f"    - Malware: Any program can run netsh commands")
             log(f"    - USB drop: Auto-run script extracts passwords in seconds")
+            log(f"")
+            log(f"  TRY IT YOURSELF - Verify on this laptop:")
+            log(f"  > netsh wlan show profiles")
+            log(f"    Lists all WiFi networks saved on this PC")
+            log(f"  > netsh wlan show profile name=\"SSID\" key=clear")
+            log(f"    Replace SSID with any name above - see password in PLAIN TEXT")
+            log(f"  > netsh wlan export profile key=clear folder=DESKTOP")
+            log(f"    Exports ALL passwords to XML files on your desktop")
 
             return self._fix_section("Password Extraction", [
                 "Use a strong Windows login password (not 1234 or password)",
@@ -705,6 +726,14 @@ class AttackDemo:
                         log(f"    5. Enable remote management for persistent access")
                         log(f"    6. Flash malicious firmware")
                         log(f"    7. Monitor all network traffic (ARP spoofing)")
+                        log(f"")
+                        log(f"  TRY IT YOURSELF - Verify on this laptop:")
+                        log(f"  > start http://{gateway}")
+                        log(f"    Opens router admin page in browser")
+                        log(f"  > Login with: {username} / {password}")
+                        log(f"    See WiFi password under Wireless Settings")
+                        log(f"  > ping {gateway}")
+                        log(f"    Proves we can reach your router")
 
                         return self._fix_section("Router Takeover", [
                             "CHANGE router admin password IMMEDIATELY",
