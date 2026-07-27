@@ -1143,7 +1143,7 @@ class DictionaryAttackSimulator:
 
     def simulate_attack(self, target, dict_type):
         # Use downloaded wordlists or fallback
-        if self.wordlist_manager and self.wordlist_manager.count() > 0:
+        if self.wordlist_manager:
             wordlist = self.wordlist_manager.get_passwords()
         else:
             wordlist = ["password", "12345678", "admin", "qwerty", "letmein"]
@@ -1661,9 +1661,13 @@ class ActivePasswordRecovery:
             targeted = []
             if self.wordlist_manager:
                 targeted = self.wordlist_manager.get_passwords()
-                log(f"   Using {len(targeted)} passwords from downloaded wordlists")
+                if self.wordlist_manager.has_wordlists():
+                    log(f"   Using {len(targeted):,} passwords from SQLite database")
+                else:
+                    log(f"   ⚠️  No wordlists downloaded - using {len(targeted)} built-in passwords")
+                    log(f"   💡 Click 'Manage Wordlists' to download 100K+ real attack passwords")
+                    log(f"   This will make the attack MUCH more effective!")
             else:
-                # Fallback minimal list
                 targeted = ["12345678", "password", "admin", "qwerty123", "password123"]
 
             log(f"   Testing against {ssid}...")
@@ -2050,9 +2054,36 @@ class WordlistManager:
             passwords = [r[0] for r in rows]
 
         if not passwords:
-            return ["12345678", "password", "admin", "qwerty123", "password123",
-                    "123456789", "welcome", "letmein", "iloveyou", "sunshine"]
+            # Built-in wordlist (used until user downloads real wordlists)
+            return [
+                # Top 30 most common
+                "12345678", "password", "123456789", "1234567890",
+                "admin", "qwerty123", "password123", "admin123",
+                "123456", "qwerty", "letmein", "welcome",
+                "iloveyou", "sunshine", "princess", "football",
+                "monkey", "dragon", "master", "shadow",
+                "11111111", "00000000", "12341234", "qwertyuiop",
+                "password1", "passw0rd", "p@ssword", "abc123",
+                "123123", "trustno1",
+                # Router defaults
+                "adminadmin", "passwordpassword",
+                # Indian common
+                "india123", "iloveindia", "delhi123", "mumbai123",
+                "pass123", "india@123", "password@123",
+                # Keyboard patterns
+                "asdfghjkl", "zxcvbnm123", "1q2w3e4r", "qazwsxedc",
+                # Number patterns
+                "123456789a", "9876543210", "0987654321",
+                "12121212", "11223344", "12344321",
+                # Common words
+                "charlie", "donald", "michael", "andrew",
+                "jennifer", "michelle", "baseball", "starwars",
+            ]
         return passwords
+
+    def has_wordlists(self):
+        """Check if user has downloaded any wordlists"""
+        return self.count() > 0
 
     def get_stats(self):
         """Get DB statistics"""
