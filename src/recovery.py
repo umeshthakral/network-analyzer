@@ -198,27 +198,54 @@ class ActivePasswordRecovery:
         return None
 
     def _try_passwords(self, ssid, passwords, log_callback):
+        # Step 0: Disconnect and remove ALL saved profiles for this network
+        # This prevents false positives from Windows auto-connecting with saved passwords
+        log_callback("   Preparing: removing any saved profiles to avoid false positives...")
+        try:
+            subprocess.run(['netsh', 'wlan', 'disconnect'], capture_output=True, timeout=8)
+            # Delete all matching profiles
+            profiles_result = subprocess.run(['netsh', 'wlan', 'show', 'profiles'],
+                                           capture_output=True, text=True, timeout=8)
+            for line in profiles_result.stdout.split('\n'):
+                if ssid.lower() in line.lower() and 'All User Profile' in line:
+                    m = re.search(r':\s*(.+)$', line)
+                    if m:
+                        subprocess.run(['netsh', 'wlan', 'delete', 'profile', f'name={m.group(1).strip()}'],
+                                     capture_output=True, timeout=8)
+            import time; time.sleep(0.5)
+        except: pass
+
         tried = 0
         for pw in passwords:
             if not pw or len(pw) < 8: continue
             tried += 1
             if tried % 50 == 0: log_callback(f"   Progress: {tried} passwords tried...")
             try:
-                xml = f"""<?xml version="1.0"?><WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1"><name>{ssid}</name><SSIDConfig><SSID><name>{ssid}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>auto</connectionMode><MSM><security><authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{pw}</keyMaterial></sharedKey></security></MSM></WLANProfile>"""
+                xml = f"""<?xml version="1.0"?><WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1"><name>{ssid}</name><SSIDConfig><SSID><name>{ssid}</name></SSID></SSIDConfig><connectionType>ESS</connectionType><connectionMode>manual</connectionMode><MSM><security><authEncryption><authentication>WPA2PSK</authentication><encryption>AES</encryption><useOneX>false</useOneX></authEncryption><sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>{pw}</keyMaterial></sharedKey></security></MSM></WLANProfile>"""
                 pf = os.path.join(os.environ.get('TEMP', 'C:\\Windows\\Temp'), f'_nsa_{ssid[:8]}.xml')
                 with open(pf, 'w') as f: f.write(xml)
                 subprocess.run(['netsh', 'wlan', 'add', 'profile', f'filename={pf}'], capture_output=True, timeout=10)
                 r = subprocess.run(['netsh', 'wlan', 'connect', f'name={ssid}'], capture_output=True, text=True, timeout=15)
+                # Immediately delete profile to avoid interference
                 subprocess.run(['netsh', 'wlan', 'delete', 'profile', f'name={ssid}'], capture_output=True, timeout=8)
                 try: os.remove(pf)
                 except: pass
+
                 if 'success' in r.stdout.lower():
-                    log_callback(f"   Connected with: {pw}")
-                    return pw
+                    # VERIFY: Check if we actually connected to THIS network
+                    import time; time.sleep(1)
+                    check = subprocess.run(['netsh', 'wlan', 'show', 'interfaces'],
+                                         capture_output=True, text=True, timeout=8)
+                    if ssid.lower() in check.stdout.lower() and 'connected' in check.stdout.lower():
+                        log_callback(f"   VERIFIED: Connected with password '{pw}'")
+                        return pw
+                    else:
+                        # False positive - netsh said success but we're not connected
+                        continue
             except:
                 try: subprocess.run(['netsh', 'wlan', 'delete', 'profile', f'name={ssid}'], capture_output=True, timeout=8)
                 except: pass
-        log_callback(f"   None of {tried} passwords worked")
+        log_callback(f"   None of {tried} passwords worked (verified - no false positives)")
         return None
 
     def _try_wps(self, ssid, log_callback):
