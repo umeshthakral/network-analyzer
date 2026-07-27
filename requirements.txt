@@ -1,0 +1,4 @@
+# Network Security Auditor
+# Currently uses Python standard library only.
+# Optional (for enhanced PDF reports on systems that support it):
+# reportlab>=4.0.0

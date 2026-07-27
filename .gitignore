@@ -33,3 +33,5 @@ wordlists/
 
 # Session logs (contains passwords)
 logs/
+
+# User config (track config.example.json instead)

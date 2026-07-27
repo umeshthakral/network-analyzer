@@ -17,6 +17,10 @@ from reports import SecurityReportGenerator, RemediationEngine
 from core.wordlist_manager import WordlistManager
 from core.hibp_checker import HIBPChecker
 from core.session_logger import SessionLogger
+from core.config import AppConfig
+from core.task_control import TaskControl
+from core.risk_score import calculate_risk_score
+from core.pdf_report import generate_html_report
 
 
 class NetworkSecurityAuditor:
@@ -35,8 +39,10 @@ class NetworkSecurityAuditor:
         os.makedirs(wordlist_dir, exist_ok=True)
         os.makedirs(log_dir, exist_ok=True)
 
+        self.config = AppConfig()
         self.session_logger = SessionLogger(log_dir)
         self.wordlist_manager = WordlistManager(wordlist_dir)
+        self.task_control = TaskControl()
         self.wifi_scanner = WiFiSecurityScanner()
         self.password_analyzer = PasswordStrengthAnalyzer()
         self.password_recovery = PasswordRecoveryTool()
@@ -46,15 +52,16 @@ class NetworkSecurityAuditor:
         self.manual_analyzer = ManualNetworkAnalyzer()
         self.breach_checker = PasswordBreachChecker()
         self.hibp_checker = HIBPChecker()
-        self.active_recovery = ActivePasswordRecovery(self.wordlist_manager)
+        self.active_recovery = ActivePasswordRecovery(self.wordlist_manager, self.task_control, self.config)
         self.router_checker = RouterConfigurationChecker()
         self.device_scanner = NetworkDeviceScanner()
         self.attack_detector = AdvancedAttackDetector()
         self.standards_checker = SecurityStandardsChecker()
-        self.attack_demo = AttackDemo(self.wordlist_manager)
+        self.attack_demo = AttackDemo(self.wordlist_manager, self.task_control, self.config)
         self.remediation_reporter = RemediationReportGenerator()
         self.report_generator = SecurityReportGenerator()
         self.remediation_engine = RemediationEngine()
+        self.current_demo_network = None
 
         self._build_gui()
 
@@ -123,12 +130,15 @@ class NetworkSecurityAuditor:
         _b("Demo: Extract Saved Pwd", self._demo_extract, "#e74c3c")
         _b("Demo: Router Takeover", self._demo_router, "#e74c3c")
         _b("RUN ALL DEMOS", self._demo_all, "#c0392b", True)
+        _b("One-Click Demo Mode", self._demo_mode, "#e74c3c", True)
+        _b("Risk Score Dashboard", self._show_risk_score, "#f39c12")
         _s("STEP 5: REPORT", "#27ae60")
         _b("Full Security Audit", self._full_audit, "#27ae60", True)
         _b("Remediation Report", self._remediation_report, "#e67e22", True)
         _b("Remediation Guide", self._show_remediation)
         _b("Final Report", self._final_report, "#e67e22", True)
         _b("Export Report", self._export_report)
+        _b("Settings", self._show_settings, "#7f8c8d")
         tk.Label(sidebar, text="", bg="#34495e").pack(pady=5)
 
         # Content area
@@ -137,9 +147,24 @@ class NetworkSecurityAuditor:
                                                        bg="#2c3e50", fg="#ecf0f1", wrap=tk.WORD)
         self.results_text.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
 
+        # Progress bar
+        progress_frame = tk.Frame(main_frame, bg="#2c3e50", height=35)
+        progress_frame.pack(fill=tk.X, pady=(5, 0))
+        progress_frame.pack_propagate(False)
+        self.progress_var = tk.DoubleVar(value=0)
+        self.progress_bar = ttk.Progressbar(progress_frame, variable=self.progress_var, maximum=100)
+        self.progress_bar.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 5))
+        self.cancel_btn = tk.Button(progress_frame, text="Cancel", command=self._cancel_task,
+                                     font=("Arial", 9), bg="#e74c3c", fg="white", relief=tk.FLAT,
+                                     padx=10, cursor="hand2", state=tk.DISABLED)
+        self.cancel_btn.pack(side=tk.RIGHT, padx=(0, 5))
+        self.progress_label = tk.Label(progress_frame, text="", font=("Arial", 9),
+                                        bg="#2c3e50", fg="#bdc3c7")
+        self.progress_label.pack(side=tk.LEFT)
+
         self.status_bar = tk.Label(main_frame, text="Ready - Click 'Scan WiFi Networks' to begin",
                                    font=("Arial", 10), bg="#27ae60", fg="white", relief=tk.SUNKEN)
-        self.status_bar.pack(fill=tk.X, pady=(10, 0))
+        self.status_bar.pack(fill=tk.X, pady=(5, 0))
         self._welcome()
 
     # =====================================================================
@@ -155,6 +180,34 @@ class NetworkSecurityAuditor:
 
     def _status(self, msg):
         self.status_bar.config(text=msg); self.root.update()
+
+    def _start_progress(self, total, message=""):
+        self.task_control.start(total, message)
+        self.progress_var.set(0)
+        self.progress_label.config(text=message)
+        self.cancel_btn.config(state=tk.NORMAL)
+
+    def _update_progress(self, progress=None, message=None):
+        if progress is not None:
+            self.progress_var.set(min(100, progress))
+        if message is not None:
+            self.progress_label.config(text=message)
+        self.root.update()
+
+    def _stop_progress(self):
+        self.task_control.finish()
+        self.progress_var.set(0)
+        self.progress_label.config(text="")
+        self.cancel_btn.config(state=tk.DISABLED)
+
+    def _cancel_task(self):
+        self.task_control.cancel()
+        self._log("\n[ CANCELLED by user ]")
+        self._stop_progress()
+        self._status("Cancelled")
+
+    def _redact(self, password):
+        return self.config.redact(password)
 
     def _update_indicator(self):
         if self.selected_network:
@@ -525,84 +578,199 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
         if not self._need_sel(): return
         self._clear(); self._status("WPS Demo...")
         ssid = self.selected_network.get('ssid')
+        self._start_progress(4, "WPS Attack Demo")
         def w():
+            self._update_progress(25, "Scanning for WPS...")
             r = self.attack_demo.demo_wps_attack(self.selected_network, self._log)
+            self._update_progress(100, "Complete")
             success = 'ATTACK SUCCEEDED' in r
-            self.session_logger.log_finding('WPS Attack', ssid, success,
-                {'method': 'WPS PIN brute-force via netsh', 'encryption': self.selected_network.get('authentication','')},
-                password_found='(via WPS - no password needed)' if success else None)
-            self._log(r); self._status("WPS Demo complete")
+            self.session_logger.log('ATTACK_DEMO', 'WPS PIN Attack', ssid, success,
+                                    {'method': 'netsh wps=yes'})
+            self._log(r); self._stop_progress(); self._status("WPS Demo complete")
         threading.Thread(target=w, daemon=True).start()
 
     def _demo_dict(self):
         if not self._need_sel(): return
         self._clear(); self._status("Dictionary Demo...")
         ssid = self.selected_network.get('ssid')
+        max_attempts = self.config.get('demo_max_attempts', 300)
+        self._start_progress(max_attempts, f"Dictionary Attack (max {max_attempts})")
         def w():
             r = self.attack_demo.demo_dictionary_attack(self.selected_network, self._log)
+            self._update_progress(100, "Complete")
             success = 'ATTACK SUCCEEDED' in r
             pw = None
             if success:
                 import re; m = re.search(r"YOUR PASSWORD: '([^']+)'", r)
                 if m: pw = m.group(1)
-            self.session_logger.log_finding('Dictionary Attack', ssid, success,
-                {'method': 'Dictionary brute-force', 'wordlist_size': self.wordlist_manager.count()},
-                password_found=pw)
-            self._log(r); self._status("Dictionary Demo complete")
+            self.session_logger.log('ATTACK_DEMO', 'Dictionary Attack', ssid, success,
+                                    {'wordlist_size': self.wordlist_manager.count(),
+                                     'found_password': self._redact(pw) if pw else None})
+            self._log(r); self._stop_progress(); self._status("Dictionary Demo complete")
         threading.Thread(target=w, daemon=True).start()
 
     def _demo_extract(self):
         if not self._need_sel(): return
         self._clear(); self._status("Extraction Demo...")
         ssid = self.selected_network.get('ssid')
+        self._start_progress(3, "Extracting saved passwords...")
         def w():
+            self._update_progress(33, "Listing profiles...")
             r = self.attack_demo.demo_extract_passwords(self.selected_network, self._log)
+            self._update_progress(100, "Complete")
             success = 'ATTACK SUCCEEDED' in r
-            pw = None
-            if success:
-                import re; m = re.search(r"Password extracted = '([^']+)'", r)
-                if m: pw = m.group(1)
-            self.session_logger.log_finding('Password Extraction', ssid, success,
-                {'method': 'Windows netsh key=clear', 'registry_path': 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\NetworkList\\Profiles'},
-                password_found=pw)
-            self._log(r); self._status("Extraction Demo complete")
+            self.session_logger.log('ATTACK_DEMO', 'Password Extraction', ssid, success,
+                                    {'method': 'netsh key=clear'})
+            self._log(r); self._stop_progress(); self._status("Extraction Demo complete")
         threading.Thread(target=w, daemon=True).start()
 
     def _demo_router(self):
         if not self._need_sel(): return
         self._clear(); self._status("Router Demo...")
         ssid = self.selected_network.get('ssid')
+        self._start_progress(7, "Router Takeover Demo")
         def w():
             r = self.attack_demo.demo_router_takeover(self.selected_network, self._log)
+            self._update_progress(100, "Complete")
             success = 'ATTACK SUCCEEDED' in r
             pw = None
             if success:
                 import re; m = re.search(r'Credentials: ([^\s]+) / ([^\s]+)', r)
-                if m: pw = f"{m.group(1)}/{m.group(2)}"
-            self.session_logger.log_finding('Router Takeover', ssid, success,
-                {'method': 'HTTP Basic Auth brute-force', 'credentials_tested': 7},
-                password_found=pw)
-            self._log(r); self._status("Router Demo complete")
+                if m: pw = self._redact(f"{m.group(1)}/{m.group(2)}")
+            self.session_logger.log('ATTACK_DEMO', 'Router Takeover', ssid, success,
+                                    {'found_credentials': pw})
+            self._log(r); self._stop_progress(); self._status("Router Demo complete")
         threading.Thread(target=w, daemon=True).start()
 
     def _demo_all(self):
         if not self._need_sel(): return
         self._clear(); self._status("Running ALL Demos...")
         ssid = self.selected_network.get('ssid')
+        self._start_progress(4, "Running all attack demos")
         def w():
             r = self.attack_demo.demo_all_attacks(self.selected_network, self.scanned_networks, self._log)
             self._log(r)
-            findings = self.session_logger.get_findings()
-            successful = self.session_logger.get_successful()
-            self._log(f"\n{'='*60}")
-            self._log(f"SESSION SUMMARY:")
+            self._update_progress(100, "All demos complete")
+            findings = [e for e in self.session_logger.get_events() if e['event_type'] == 'ATTACK_DEMO']
+            successful = [f for f in findings if f['success']]
+            self._log(f"\nSESSION SUMMARY:")
             self._log(f"  Total attacks: {len(findings)}")
             self._log(f"  Successful: {len(successful)}")
             for f in successful:
-                self._log(f"  - {f['attack_type']}: {f.get('password_found', 'N/A')}")
-            self._log(f"\nReport saved to: logs/session_log.json")
-            self._status("All Demos complete")
+                pw = f.get('values_used', {}).get('found_password', 'N/A')
+                self._log(f"  - {f['action']}: {self._redact(pw) if pw else 'N/A'}")
+            self._log(f"\nReport: logs/session_log.json  |  Detail: logs/session_detail.txt")
+            self._stop_progress(); self._status("All Demos complete")
         threading.Thread(target=w, daemon=True).start()
+
+    def _demo_mode(self):
+        """One-click: scan -> pick strongest target -> run all demos -> show risk score"""
+        self._clear(); self._status("Demo Mode - Auto scanning...")
+        self._log("ONE-CLICK DEMO MODE\n" + "="*60 + "\n")
+        def w():
+            try:
+                # Step 1: Scan
+                self._log("Step 1: Scanning WiFi networks...")
+                r = subprocess.run(['netsh', 'wlan', 'show', 'networks', 'mode=bssid'],
+                                 capture_output=True, text=True)
+                if r.returncode != 0:
+                    self._log("Scan failed. Run as Administrator."); self._status("Demo failed"); return
+                self.scanned_networks = self.wifi_scanner.parse_networks(r.stdout)
+                self._log(self.wifi_scanner.format_scan_report(self.scanned_networks))
+                if not self.scanned_networks:
+                    self._log("No networks found"); self._status("No networks"); return
+                self.session_logger.log_scan(len(self.scanned_networks), self.scanned_networks)
+
+                # Step 2: Auto-select weakest network
+                self.selected_network = self.scanned_networks[0]
+                for net in self.scanned_networks:
+                    rating, _ = self.wifi_scanner.get_security_rating(net)
+                    if rating in ('CRITICAL', 'WARNING'):
+                        self.selected_network = net; break
+                ssid = self.selected_network.get('ssid')
+                self._log(f"\nAuto-selected target: {ssid}")
+                self._update_indicator()
+
+                # Step 3: Run all demos
+                self._log(f"\nRunning all attack demos on: {ssid}")
+                r = self.attack_demo.demo_all_attacks(self.selected_network, self.scanned_networks, self._log)
+                self._log(r)
+
+                # Step 4: Risk score
+                self._show_risk_score()
+
+                self._log(f"\nDemo complete! Click 'Final Report' for full results.")
+                self._status("Demo Mode complete")
+            except Exception as e:
+                self._log(f"Error: {str(e)}"); self._status("Demo failed")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _show_risk_score(self):
+        """Calculate and display risk score dashboard"""
+        if not self.selected_network: return
+        attack_results = {}
+        for e in self.session_logger.get_events():
+            if e['event_type'] == 'ATTACK_DEMO':
+                attack_results[e['action']] = e['success']
+        result = calculate_risk_score(self.selected_network, None, attack_results)
+        self._log(f"\n{'='*50}")
+        self._log(f"RISK SCORE DASHBOARD: {result['ssid']}")
+        self._log(f"{'='*50}")
+        self._log(f"  Score: {result['score']}/100  [{result['grade']}]")
+        self._log(f"  Status: {result['label']}")
+        self._log(f"\n  Breakdown:")
+        for penalty, reason in result['breakdown']:
+            self._log(f"    {penalty}: {reason}")
+        self.session_logger.log('RISK_SCORE', f"Risk Score: {result['score']}/100", result['ssid'],
+                                True, {'score': result['score'], 'grade': result['grade']})
+
+    def _show_settings(self):
+        """Settings dialog"""
+        self._clear(); self._status("Settings...")
+        self._log("SETTINGS\n" + "="*60 + "\n")
+        dlg = tk.Toplevel(self.root); dlg.title("Settings"); dlg.geometry("500x400")
+        dlg.configure(bg="#34495e"); dlg.transient(self.root); dlg.grab_set()
+        tk.Label(dlg, text="Settings", font=("Arial", 14, "bold"),
+                 bg="#34495e", fg="#ecf0f1").pack(pady=15)
+
+        vars_dict = {}
+        def add_setting(label, key, default):
+            f = tk.Frame(dlg, bg="#34495e"); f.pack(fill=tk.X, padx=20, pady=5)
+            tk.Label(f, text=label, font=("Arial", 10), bg="#34495e", fg="#bdc3c7",
+                    width=30, anchor=tk.W).pack(side=tk.LEFT)
+            if isinstance(default, bool):
+                v = tk.BooleanVar(value=self.config.get(key, default))
+                tk.Checkbutton(f, variable=v, bg="#34495e", fg="white",
+                              selectcolor="#34495e").pack(side=tk.RIGHT)
+            else:
+                v = tk.StringVar(value=str(self.config.get(key, default)))
+                tk.Entry(f, textvariable=v, font=("Arial", 10), width=15).pack(side=tk.RIGHT)
+            vars_dict[key] = v
+
+        add_setting("Max dictionary attempts (demo)", "demo_max_attempts", 300)
+        add_setting("Max deep scan attempts", "deep_scan_max_attempts", 5000)
+        add_setting("Redact passwords in UI/logs", "password_redact", True)
+        add_setting("Show TRY IT YOURSELF commands", "show_try_yourself", True)
+        add_setting("Client name", "client_name", "")
+        add_setting("Company name", "company_name", "Network Security Auditor")
+
+        def save():
+            for key, var in vars_dict.items():
+                val = var.get()
+                if isinstance(val, bool):
+                    self.config.set(key, val)
+                elif val.isdigit():
+                    self.config.set(key, int(val))
+                else:
+                    self.config.set(key, val)
+            self._log("\nSettings saved to config.json")
+            self._status("Settings saved")
+            dlg.destroy()
+
+        tk.Button(dlg, text="Save", command=save, font=("Arial", 12),
+                  bg="#27ae60", fg="white", padx=20, pady=5).pack(pady=15)
+        tk.Button(dlg, text="Cancel", command=dlg.destroy, font=("Arial", 10),
+                  bg="#7f8c8d", fg="white").pack()
 
     # =====================================================================
     # STEP 5: REPORT
@@ -653,15 +821,20 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
     def _export_report(self):
         self._clear(); self._status("Exporting report...")
         fp = filedialog.asksaveasfilename(defaultextension=".html",
-                                          filetypes=[("HTML", "*.html"), ("JSON", "*.json"), ("Text", "*.txt")])
+                                          filetypes=[("HTML Report (Print to PDF)", "*.html"),
+                                                    ("JSON Data", "*.json"), ("Text Report", "*.txt")])
         if fp:
             if fp.endswith('.json'):
                 self.session_logger.export_json(fp)
+            elif fp.endswith('.html'):
+                path = generate_html_report(self.session_logger, self.config, fp)
+                self._log(f"Professional report saved: {path}")
+                self._log(f"Open in browser and Print -> Save as PDF for CEO delivery")
             else:
                 report = self.session_logger.generate_report()
                 if report:
-                    with open(fp, 'w') as f:
-                        f.write(report if fp.endswith('.txt') else f"<html><body><pre>{report}</pre></body></html>")
+                    with open(fp, 'w', encoding='utf-8') as f:
+                        f.write(report)
             self._log(f"Report saved: {fp}"); self._status("Report exported")
         else:
             self._status("Export cancelled")

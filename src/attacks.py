@@ -105,8 +105,10 @@ class AdvancedAttackDetector:
 
 
 class AttackDemo:
-    def __init__(self, wordlist_manager):
+    def __init__(self, wordlist_manager, task_control=None, config=None):
         self.wordlist_manager = wordlist_manager
+        self.task_control = task_control
+        self.config = config
 
     def _banner(self, title):
         return f"\n{'='*60}\n  {title}\n{'='*60}\n"

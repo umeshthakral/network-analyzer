@@ -1,0 +1,11 @@
+{
+  "demo_max_attempts": 300,
+  "deep_scan_max_attempts": 5000,
+  "password_redact": true,
+  "show_try_yourself": true,
+  "client_name": "",
+  "company_name": "Network Security Auditor",
+  "report_footer": "https://github.com/umeshthakral/network-analyzer",
+  "auto_clear_logs_on_exit": false,
+  "wordlist_default_source": "NCSC-100K"
+}

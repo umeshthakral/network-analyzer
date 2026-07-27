@@ -89,8 +89,10 @@ class WPSVulnerabilityScanner:
 
 
 class ActivePasswordRecovery:
-    def __init__(self, wordlist_manager=None):
+    def __init__(self, wordlist_manager=None, task_control=None, config=None):
         self.wordlist_manager = wordlist_manager
+        self.task_control = task_control
+        self.config = config
         self.router_defaults = {
             'jio': ['jiocentrum', 'admin', 'password', 'jiocentrum123'],
             'airtel': ['admin', 'password', '12345678', 'airtel123'],
