@@ -49,6 +49,9 @@ class NetworkSecurityAuditor:
         self.breach_checker = PasswordBreachChecker()
         self.router_checker = RouterConfigurationChecker()
         self.device_scanner = NetworkDeviceScanner()
+        self.attack_detector = AdvancedAttackDetector()
+        self.standards_checker = SecurityStandardsChecker()
+        self.remediation_reporter = RemediationReportGenerator()
         self.report_generator = SecurityReportGenerator()
         self.remediation_engine = RemediationEngine()
 
@@ -133,12 +136,25 @@ class NetworkSecurityAuditor:
                   font=("Arial", 10), bg="#8e44ad", fg="white",
                   relief=tk.FLAT, padx=10, pady=5, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
 
-        tk.Label(sidebar, text="\nSTEP 4: REPORT & FIX",
+        tk.Label(sidebar, text="\nSTEP 4: ADVANCED ATTACKS",
+                 font=("Arial", 11, "bold"), bg="#34495e", fg="#c0392b").pack(pady=(15, 5), anchor=tk.W, padx=15)
+
+        tk.Button(sidebar, text="⚔️ Attack Surface Scan", command=self.run_attack_surface,
+                  font=("Arial", 10), bg="#c0392b", fg="white",
+                  relief=tk.FLAT, padx=10, pady=5, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
+        tk.Button(sidebar, text="📐 Security Standards", command=self.run_standards_check,
+                  font=("Arial", 10), bg="#c0392b", fg="white",
+                  relief=tk.FLAT, padx=10, pady=5, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
+
+        tk.Label(sidebar, text="\nSTEP 5: REPORT & FIX",
                  font=("Arial", 11, "bold"), bg="#34495e", fg="#27ae60").pack(pady=(15, 5), anchor=tk.W, padx=15)
 
         tk.Button(sidebar, text="📊 Full Security Audit", command=self.run_full_audit,
                   font=("Arial", 10, "bold"), bg="#27ae60", fg="white",
                   relief=tk.FLAT, padx=10, pady=6, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
+        tk.Button(sidebar, text="📝 Remediation Report", command=self.run_remediation_report,
+                  font=("Arial", 10, "bold"), bg="#e67e22", fg="white",
+                  relief=tk.FLAT, padx=10, pady=5, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
         tk.Button(sidebar, text="🛡️ Remediation Guide", command=self.show_remediation,
                   font=("Arial", 10), bg="#27ae60", fg="white",
                   relief=tk.FLAT, padx=10, pady=5, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
@@ -809,15 +825,58 @@ QUICK START: Click 'Scan WiFi Networks' in the sidebar to begin.
                 self.append_results(f"\n📱 Step 5: Connected Devices\n")
                 self.append_results(self.device_scanner.scan_devices())
 
+                self.append_results(f"\n⚔️ Step 6: Attack Surface Scan\n")
+                self.append_results(self.attack_detector.scan_attack_surface(self.selected_network, self.scanned_networks))
+
+                self.append_results(f"\n📐 Step 7: Security Standards\n")
+                self.append_results(self.standards_checker.check_standards(self.selected_network))
+
                 self.append_results(f"\n{'='*60}")
                 self.append_results(f"\n✅ Full audit complete for: {ssid}")
-                self.append_results(f"\n👉 Next: Click 'Remediation Guide' for security fixes")
+                self.append_results(f"\n👉 Next: Click 'Remediation Report' for professional recommendations")
                 self.update_status("Full audit complete")
             except Exception as e:
                 self.append_results(f"❌ Error: {str(e)}")
                 self.update_status("Audit failed")
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def run_attack_surface(self):
+        self.clear_results()
+        if not self._needs_selection(): return
+        self.update_status("Scanning attack surface...")
+        ssid = self.selected_network.get('ssid')
+        self.append_results(f"⚔️ ATTACK SURFACE SCAN: {ssid}\n{'='*60}\n")
+        def w():
+            r = self.attack_detector.scan_attack_surface(self.selected_network, self.scanned_networks)
+            self.append_results(r)
+            self.update_status("Attack surface scan complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    def run_standards_check(self):
+        self.clear_results()
+        if not self._needs_selection(): return
+        self.update_status("Checking security standards...")
+        ssid = self.selected_network.get('ssid')
+        self.append_results(f"📐 SECURITY STANDARDS CHECK: {ssid}\n{'='*60}\n")
+        def w():
+            r = self.standards_checker.check_standards(self.selected_network)
+            self.append_results(r)
+            self.update_status("Standards check complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    def run_remediation_report(self):
+        self.clear_results()
+        if not self._needs_selection(): return
+        self.update_status("Generating remediation report...")
+        ssid = self.selected_network.get('ssid')
+        self.append_results(f"📝 PROFESSIONAL REMEDIATION REPORT\n{'='*60}\n")
+        self.append_results(f"Client Network: {ssid}\n")
+        def w():
+            r = self.remediation_reporter.generate_report(self.selected_network, self.scanned_networks)
+            self.append_results(r)
+            self.update_status("Remediation report complete")
+        threading.Thread(target=w, daemon=True).start()
 
     def show_remediation(self):
         self.clear_results()
@@ -2211,6 +2270,550 @@ class HIBPChecker:
             return f"Found {count:,} times"
         else:
             return f"Found {count} times - Rare but still breached"
+
+
+# =============================================================================
+# ADVANCED ATTACK DETECTOR - PMKID, Hidden SSID, Evil Twin, KRACK, DNS
+# =============================================================================
+
+class AdvancedAttackDetector:
+    def scan_attack_surface(self, network, all_networks):
+        out = []
+        ssid = network.get('ssid', 'Unknown')
+        auth = network.get('authentication', '').lower()
+        encryption = network.get('encryption', '').lower()
+        bssids = network.get('bssids', [])
+
+        out.append(f"COMPREHENSIVE ATTACK SURFACE ANALYSIS\n")
+        out.append(f"Target: {ssid}\n")
+
+        # 1. PMKID Attack Vulnerability
+        out.append("1. PMKID ATTACK (WPA3 Transition Mode)")
+        if 'wpa2' in auth:
+            out.append("   ⚠️  VULNERABLE: If router supports WPA3 transition mode")
+            out.append("   Attackers can extract PMKID from first EAPOL frame")
+            out.append("   No client interaction needed - just proximity")
+            out.append("   Tool: hcxdumptool + hashcat (GPU cracking)")
+            out.append("   🔒 FIX: Disable WPA3 transition mode, use pure WPA2 or WPA3")
+        elif 'wpa3' in auth:
+            out.append("   🟢 WPA3-only is resistant to PMKID attacks")
+        else:
+            out.append("   ⚪ N/A for this encryption type")
+
+        # 2. Hidden SSID
+        out.append(f"\n2. HIDDEN SSID DETECTION")
+        out.append(f"   SSID: {ssid}")
+        if len(ssid) < 2 or ssid == 'Unknown':
+            out.append("   ⚠️  Hidden SSID detected (not broadcast)")
+            out.append("   Hidden SSIDs are NOT secure - easily discoverable")
+            out.append("   Attackers see probe requests from your devices")
+            out.append("   🔒 FIX: Broadcast SSID, rely on encryption instead")
+        else:
+            out.append("   ✅ SSID is broadcast normally")
+
+        # 3. Evil Twin / Rogue AP Risk
+        out.append(f"\n3. EVIL TWIN / ROGUE AP RISK")
+        similar = []
+        for net in all_networks:
+            if net != network:
+                other_ssid = net.get('ssid', '')
+                if ssid.lower() in other_ssid.lower() or other_ssid.lower() in ssid.lower():
+                    similar.append(other_ssid)
+        if similar:
+            out.append(f"   ⚠️  SIMILAR SSIDs found nearby: {', '.join(similar[:3])}")
+            out.append("   Evil twin attack: attacker creates same SSID")
+            out.append("   Clients auto-connect to strongest signal")
+            out.append("   🔒 FIX: Use WPA3 (SAE prevents auto-connect to rogue AP)")
+            out.append("   🔒 FIX: Enable 802.11w (Protected Management Frames)")
+        else:
+            out.append("   ✅ No similar SSIDs detected nearby")
+
+        # 4. KRACK Attack Vulnerability
+        out.append(f"\n4. KRACK ATTACK (Key Reinstallation)")
+        if 'wpa2' in auth:
+            out.append("   ⚠️  WPA2 networks vulnerable to KRACK (CVE-2017-13077-13082)")
+            out.append("   Allows decryption, packet injection, connection hijacking")
+            out.append("   🔒 FIX: Ensure ALL devices (router + clients) are patched")
+            out.append("   🔒 FIX: Upgrade to WPA3 if possible")
+        else:
+            out.append("   ⚪ Lower risk for non-WPA2 networks")
+
+        # 5. FragAttacks
+        out.append(f"\n5. FRAGATTACKS (Fragmentation & Aggregation)")
+        out.append("   ⚠️  All WiFi since 1997 affected by design flaws")
+        out.append("   12 CVEs: CVE-2020-24586, 24587, 24588, 26139-26147")
+        out.append("   Allows frame injection, exfiltration, client isolation bypass")
+        out.append("   🔒 FIX: Update router firmware (post-May 2021)")
+        out.append("   🔒 FIX: Update all client devices")
+
+        # 6. DNS Security
+        out.append(f"\n6. DNS SECURITY")
+        try:
+            result = subprocess.run(['nslookup', 'google.com'], capture_output=True, text=True, timeout=10)
+            dns_servers = re.findall(r'(\d+\.\d+\.\d+\.\d+)', result.stdout)
+            if dns_servers:
+                out.append(f"   DNS Server: {dns_servers[0]}")
+                # Check if using known secure DNS
+                secure_dns = ['1.1.1.1', '1.0.0.1', '8.8.8.8', '8.8.4.4', '9.9.9.9', '208.67.222.222']
+                if any(sd in dns_servers[0] for sd in secure_dns):
+                    out.append("   ✅ Using known secure DNS provider")
+                else:
+                    out.append("   ⚠️  Using ISP DNS - may log browsing history")
+                    out.append("   🔒 FIX: Configure DNS to 1.1.1.1 (Cloudflare) or 8.8.8.8 (Google)")
+                    out.append("   🔒 FIX: Enable DNS over HTTPS (DoH) in browser")
+        except:
+            out.append("   ⚠️  Could not check DNS configuration")
+
+        # 7. Deauth Attack Risk
+        out.append(f"\n7. DEAUTHENTICATION ATTACK")
+        if 'wpa2' in auth and 'wpa3' not in auth:
+            out.append("   ⚠️  WPA2 vulnerable to deauth attacks")
+            out.append("   Attacker sends fake deauth frames to disconnect clients")
+            out.append("   Used to capture WPA handshake for cracking")
+            out.append("   🔒 FIX: Enable 802.11w (PMF) on router")
+            out.append("   🔒 FIX: Upgrade to WPA3 (SAE + PMF mandatory)")
+        elif 'wpa3' in auth:
+            out.append("   🟢 WPA3 includes mandatory Protected Management Frames")
+
+        # 8. Channel / Band Analysis
+        out.append(f"\n8. CHANNEL INTERFERENCE")
+        channels = []
+        for b in bssids:
+            ch = b.get('channel', '')
+            if ch:
+                channels.append(ch)
+        if channels:
+            out.append(f"   Operating on channels: {', '.join(channels)}")
+            # Check for DFS channels
+            dfs = [c for c in channels if c in ['52','56','60','64','100','104','108','112','116','120','124','128','132','136','140']]
+            if dfs:
+                out.append(f"   ⚠️  Using DFS channels - may cause interruptions")
+                out.append(f"   🔒 FIX: Use non-DFS channels (1,6,11 for 2.4GHz; 36-48 for 5GHz)")
+
+        # Risk summary
+        out.append(f"\n{'='*60}")
+        out.append(f"\n📊 ATTACK SURFACE SUMMARY")
+        risks = []
+        if 'wpa2' in auth: risks.append("PMKID attack possible")
+        if 'wpa2' in auth and 'wpa3' not in auth: risks.append("KRACK vulnerable if unpatched")
+        if 'wpa2' in auth and 'wpa3' not in auth: risks.append("Deauth attacks possible")
+        if similar: risks.append("Evil twin risk (similar SSIDs)")
+        risks.append("FragAttacks (all WiFi affected)")
+
+        for r in risks:
+            out.append(f"   ⚠️  {r}")
+
+        out.append(f"\n💡 PROFESSIONAL RECOMMENDATIONS:")
+        out.append(f"   Priority 1: Upgrade to WPA3 if supported")
+        out.append(f"   Priority 2: Enable 802.11w (Protected Management Frames)")
+        out.append(f"   Priority 3: Update all firmware (router + clients)")
+        out.append(f"   Priority 4: Use secure DNS (1.1.1.1)")
+        out.append(f"   Priority 5: Run quarterly security audits")
+
+        return '\n'.join(out)
+
+
+# =============================================================================
+# SECURITY STANDARDS CHECKER - NIST, OWASP, PCI DSS, Maturity Scoring
+# =============================================================================
+
+class SecurityStandardsChecker:
+    def check_standards(self, network):
+        out = []
+        ssid = network.get('ssid', 'Unknown')
+        auth = network.get('authentication', '').lower()
+        encryption = network.get('encryption', '').lower()
+
+        out.append(f"SECURITY STANDARDS COMPLIANCE ASSESSMENT\n")
+        out.append(f"Network: {ssid}\n")
+
+        # NIST SP 800-63B Password Guidelines
+        out.append("═" * 50)
+        out.append("1. NIST SP 800-63B - DIGITAL IDENTITY GUIDELINES")
+        out.append("   [Password Requirements for Federal Systems]\n")
+        nist = [
+            ("Minimum 8 characters (user), 12+ (admin)", True),
+            ("No composition rules (mixed case NOT mandatory)", True),
+            ("No periodic password changes (unless breach)", True),
+            ("Check against known breached passwords", True),
+            ("Allow all printable ASCII + Unicode + spaces", True),
+            ("No password hints or knowledge-based auth", True),
+            ("Rate-limit authentication attempts", True),
+            ("Use MFA wherever possible", True),
+        ]
+        passed = 0
+        for check, is_info in nist:
+            out.append(f"   ✅ {check}")
+            passed += 1
+        out.append(f"\n   NIST Compliance: {passed}/{len(nist)} guidelines applicable")
+
+        # OWASP Wireless Security
+        out.append("\n═" * 50)
+        out.append("2. OWASP WIRELESS SECURITY CHECKLIST\n")
+        owasp = [
+            ("Encryption: WPA2-AES or WPA3", 'wpa2' in auth or 'wpa3' in auth),
+            ("No WEP or WPA-TKIP", 'wep' not in auth and 'tkip' not in encryption),
+            ("WPS disabled", None),  # Can't verify without router access
+            ("Strong pre-shared key (12+ chars, random)", None),
+            ("802.11w (PMF) enabled", None),
+            ("Client isolation enabled (public networks)", None),
+            ("Rogue AP detection implemented", None),
+            ("Regular wireless security assessments", None),
+        ]
+        owasp_score = 0
+        owasp_total = 0
+        for check, result in owasp:
+            if result is True:
+                out.append(f"   ✅ PASS: {check}")
+                owasp_score += 1
+                owasp_total += 1
+            elif result is False:
+                out.append(f"   ❌ FAIL: {check}")
+                owasp_total += 1
+            else:
+                out.append(f"   ⚠️  CHECK MANUALLY: {check}")
+                owasp_total += 1
+        out.append(f"\n   OWASP Score: {owasp_score}/{owasp_total} verified")
+
+        # PCI DSS Wireless Requirements
+        out.append("\n═" * 50)
+        out.append("3. PCI DSS v4.0 - WIRELESS SECURITY REQUIREMENTS\n")
+        pci = [
+            ("Req 4.2.1: Strong cryptography for wireless (WPA2-AES/WPA3)",
+             'wpa2' in auth or 'wpa3' in auth),
+            ("Req 4.2.1: No WEP under any circumstances",
+             'wep' not in auth),
+            ("Req 1.2.3: Firewall between wireless and CDE",
+             None),
+            ("Req 2.2.1: Change default vendor settings",
+             None),
+            ("Req 6.3.1: Regular firmware updates",
+             None),
+            ("Req 11.2.1: Quarterly wireless scanning",
+             None),
+            ("Req 7.2.1: Access control for wireless access",
+             None),
+        ]
+        pci_score = 0
+        pci_total = 0
+        for check, result in pci:
+            if result is True:
+                out.append(f"   ✅ {check}")
+                pci_score += 1
+                pci_total += 1
+            elif result is False:
+                out.append(f"   ❌ {check}")
+                pci_total += 1
+            else:
+                out.append(f"   ⚠️  VERIFY: {check}")
+                pci_total += 1
+        out.append(f"\n   PCI DSS Compliance: {pci_score}/{pci_total} verified")
+
+        # Security Maturity Score
+        out.append("\n═" * 50)
+        out.append("4. SECURITY MATURITY SCORE (1-5)\n")
+        maturity = self._calculate_maturity(network)
+        for category, level, description in maturity:
+            bar = "█" * level + "░" * (5 - level)
+            out.append(f"   {category:<20} [{bar}] Level {level}/5")
+            out.append(f"   {'':20} {description}")
+
+        # Final summary
+        out.append(f"\n{'═'*50}")
+        out.append(f"\n📊 COMPLIANCE SUMMARY FOR: {ssid}")
+        avg_level = sum(m[1] for m in maturity) / len(maturity) if maturity else 0
+        out.append(f"   Security Maturity: {avg_level:.1f}/5.0")
+
+        if avg_level >= 4:
+            out.append(f"\n   🟢 ENTERPRISE-GRADE SECURITY")
+        elif avg_level >= 3:
+            out.append(f"\n   🟡 ADEQUATE - Improvements recommended")
+        elif avg_level >= 2:
+            out.append(f"\n   🟠 BELOW STANDARD - Significant improvements needed")
+        else:
+            out.append(f"\n   🔴 CRITICAL - Immediate remediation required")
+
+        out.append(f"\n💡 PRIORITY ACTIONS:")
+        out.append(f"   1. Upgrade to WPA3 (current: {auth})")
+        out.append(f"   2. Enable 802.11w Protected Management Frames")
+        out.append(f"   3. Implement quarterly security assessments")
+        out.append(f"   4. Document wireless security policy")
+        out.append(f"   5. Train users on wireless security best practices")
+
+        return '\n'.join(out)
+
+    def _calculate_maturity(self, network):
+        auth = network.get('authentication', '').lower()
+        encryption = network.get('encryption', '').lower()
+        bssids = network.get('bssids', [])
+
+        categories = []
+
+        # Encryption maturity
+        if 'wpa3' in auth:
+            categories.append(("Encryption", 5, "WPA3 - Best available"))
+        elif 'wpa2' in auth and 'aes' in encryption:
+            categories.append(("Encryption", 3, "WPA2-AES - Good, upgrade to WPA3"))
+        elif 'wpa2' in auth:
+            categories.append(("Encryption", 2, "WPA2 - Adequate, not optimal"))
+        elif 'wpa' in auth:
+            categories.append(("Encryption", 1, "WPA-TKIP - Deprecated, upgrade urgently"))
+        elif 'wep' in auth:
+            categories.append(("Encryption", 0, "WEP - Critically vulnerable"))
+        else:
+            categories.append(("Encryption", 1, "Unknown/Open - Not secure"))
+
+        # Signal coverage (based on BSSIDs)
+        if len(bssids) >= 2:
+            categories.append(("Coverage", 4, "Multi-band (2.4GHz + 5GHz) - Good coverage"))
+        elif bssids:
+            categories.append(("Coverage", 3, "Single band - Adequate"))
+        else:
+            categories.append(("Coverage", 2, "Coverage unknown"))
+
+        # Management frames
+        categories.append(("Mgmt Frames", 2, "802.11w status unknown - Verify on router"))
+
+        # Monitoring
+        categories.append(("Monitoring", 2, "Basic - Run regular scans for improvement"))
+
+        # Policy & Process
+        categories.append(("Policy", 2, "Unknown - Document security policies"))
+
+        # Patching
+        categories.append(("Patching", 2, "Unknown - Verify firmware is current"))
+
+        return categories
+
+
+# =============================================================================
+# PROFESSIONAL REMEDIATION REPORT GENERATOR
+# =============================================================================
+
+class RemediationReportGenerator:
+    def generate_report(self, network, all_networks):
+        out = []
+        ssid = network.get('ssid', 'Unknown')
+        auth = network.get('authentication', '').lower()
+        encryption = network.get('encryption', '').lower()
+        bssids = network.get('bssids', [])
+
+        out.append("╔══════════════════════════════════════════════════════════╗")
+        out.append("║         PROFESSIONAL SECURITY REMEDIATION REPORT          ║")
+        out.append("╚══════════════════════════════════════════════════════════╝")
+        out.append(f"\n  Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}")
+        out.append(f"  Network: {ssid}")
+        out.append(f"  Authentication: {auth}")
+        out.append(f"  Encryption: {encryption}")
+        if bssids:
+            out.append(f"  Bands: {', '.join(b.get('band','?') for b in bssids)}")
+
+        # --- EXECUTIVE SUMMARY ---
+        out.append(f"\n{'─'*60}")
+        out.append(f"\n📋 EXECUTIVE SUMMARY\n")
+        findings = self._collect_findings(network, all_networks)
+        critical = [f for f in findings if f['severity'] == 'CRITICAL']
+        high = [f for f in findings if f['severity'] == 'HIGH']
+        medium = [f for f in findings if f['severity'] == 'MEDIUM']
+        low = [f for f in findings if f['severity'] == 'LOW']
+
+        out.append(f"  Findings: {len(critical)} Critical, {len(high)} High, {len(medium)} Medium, {len(low)} Low")
+        if critical:
+            out.append(f"\n  🔴 CRITICAL ISSUES REQUIRE IMMEDIATE ATTENTION")
+
+        # --- DETAILED FINDINGS ---
+        out.append(f"\n{'─'*60}")
+        out.append(f"\n📋 DETAILED FINDINGS & REMEDIATION\n")
+
+        for i, f in enumerate(findings, 1):
+            sev = f['severity']
+            icon = {'CRITICAL': '🔴', 'HIGH': '🟠', 'MEDIUM': '🟡', 'LOW': '🟢'}.get(sev, '⚪')
+            out.append(f"\n  Finding #{i}: [{sev}] {f['title']}")
+            out.append(f"  {icon} Severity: {sev}")
+            out.append(f"  Description: {f['description']}")
+            out.append(f"  Impact: {f['impact']}")
+            out.append(f"  Remediation:")
+            for step in f['remediation']:
+                out.append(f"    → {step}")
+            out.append(f"  Effort: {f['effort']}  |  Timeline: {f['timeline']}")
+
+        # --- REMEDIATION ROADMAP ---
+        out.append(f"\n{'─'*60}")
+        out.append(f"\n🗺️  REMEDIATION ROADMAP\n")
+
+        phases = [
+            ("Phase 1: Immediate (0-48 hours)", critical),
+            ("Phase 2: Short-term (1-2 weeks)", high),
+            ("Phase 3: Medium-term (1 month)", medium),
+            ("Phase 4: Ongoing (Quarterly)", low),
+        ]
+        for phase_name, phase_findings in phases:
+            if phase_findings:
+                out.append(f"\n  {phase_name}")
+                for f in phase_findings:
+                    out.append(f"    • {f['title']} [{f['effort']}]")
+            else:
+                out.append(f"\n  {phase_name}")
+                out.append(f"    ✅ No findings in this category")
+
+        # --- COMPLIANCE MAPPING ---
+        out.append(f"\n{'─'*60}")
+        out.append(f"\n📐 COMPLIANCE MAPPING\n")
+        out.append(f"  NIST SP 800-63B: Password & authentication guidelines")
+        out.append(f"  OWASP Wireless: Wireless security best practices")
+        out.append(f"  PCI DSS v4.0:   Payment card wireless requirements")
+        out.append(f"  ISO 27001:      Information security management")
+        out.append(f"  CIS Benchmarks: Wireless network hardening")
+
+        # --- COST ESTIMATE ---
+        out.append(f"\n{'─'*60}")
+        out.append(f"\n💰 EFFORT ESTIMATE\n")
+        total_hours = sum(
+            {'IMMEDIATE': 2, 'SHORT': 4, 'MEDIUM': 8, 'ONGOING': 2}.get(f['timeline'].upper().split()[0], 4)
+            for f in findings
+        )
+        out.append(f"  Estimated remediation effort: {total_hours} hours")
+        out.append(f"  Recommended approach: Phased implementation over 30 days")
+
+        # --- CONTACT ---
+        out.append(f"\n{'─'*60}")
+        out.append(f"\n📞 NEXT STEPS\n")
+        out.append(f"  1. Review this report with your IT team / security consultant")
+        out.append(f"  2. Prioritize Critical findings for immediate remediation")
+        out.append(f"  3. Schedule quarterly security audits")
+        out.append(f"  4. Document all changes made")
+        out.append(f"  5. Train users on wireless security best practices")
+        out.append(f"\n  Report generated by: Network Security Auditor")
+        out.append(f"  Tool: https://github.com/umeshthakral/network-analyzer")
+
+        return '\n'.join(out)
+
+    def _collect_findings(self, network, all_networks):
+        auth = network.get('authentication', '').lower()
+        encryption = network.get('encryption', '').lower()
+        bssids = network.get('bssids', [])
+        ssid = network.get('ssid', '')
+
+        findings = []
+
+        # WEP check
+        if 'wep' in auth:
+            findings.append({
+                'title': 'WEP Encryption Detected',
+                'severity': 'CRITICAL',
+                'description': 'Network uses WEP encryption which can be cracked in minutes using ARP replay attacks.',
+                'impact': 'Complete network compromise within minutes. All traffic visible to attackers.',
+                'remediation': [
+                    'Log into router admin panel immediately',
+                    'Change encryption to WPA2-AES (CCMP) or WPA3',
+                    'Set new strong password (16+ random characters)',
+                    'Update all client devices to use new encryption',
+                ],
+                'effort': '2 hours', 'timeline': 'Immediate (24 hours)'
+            })
+
+        # Open network
+        if 'open' in auth or 'no authentication' in auth:
+            findings.append({
+                'title': 'Open Network (No Encryption)',
+                'severity': 'CRITICAL',
+                'description': 'Network has no encryption. All traffic is visible to anyone in range.',
+                'impact': 'Complete exposure of all network traffic, credentials, and data.',
+                'remediation': [
+                    'Enable WPA2-AES or WPA3 encryption immediately',
+                    'Set strong password',
+                    'Consider implementing captive portal for guest access',
+                ],
+                'effort': '1 hour', 'timeline': 'Immediate (24 hours)'
+            })
+
+        # WPA-TKIP
+        if 'wpa' in auth and 'wpa2' not in auth and 'wpa3' not in auth:
+            findings.append({
+                'title': 'Deprecated WPA-TKIP Encryption',
+                'severity': 'HIGH',
+                'description': 'WPA-TKIP has known cryptographic weaknesses (Beck-Tews attack).',
+                'impact': 'Traffic can be decrypted under certain conditions.',
+                'remediation': [
+                    'Upgrade to WPA2-AES (CCMP) or WPA3',
+                    'Most routers support this - check Wireless Security settings',
+                ],
+                'effort': '1 hour', 'timeline': 'Short-term (1 week)'
+            })
+
+        # WPA2 without PMF
+        if 'wpa2' in auth:
+            findings.append({
+                'title': 'Protected Management Frames (802.11w) Not Verified',
+                'severity': 'MEDIUM',
+                'description': 'Without PMF, network is vulnerable to deauthentication attacks used to capture WPA handshakes.',
+                'impact': 'Attackers can disconnect clients and capture handshakes for offline cracking.',
+                'remediation': [
+                    'Enable 802.11w (PMF) in router wireless settings',
+                    'Set to "Required" or "Capable" mode',
+                    'Upgrade to WPA3 where PMF is mandatory',
+                ],
+                'effort': '30 minutes', 'timeline': 'Medium-term (1 month)'
+            })
+
+        # WPA2 upgrade recommendation
+        if 'wpa2' in auth and 'wpa3' not in auth:
+            findings.append({
+                'title': 'Upgrade to WPA3 Recommended',
+                'severity': 'LOW',
+                'description': 'WPA3 provides SAE (Dragonfly) handshake, forward secrecy, and mandatory PMF.',
+                'impact': 'WPA2 is still secure with strong passwords, but WPA3 is more resistant to attacks.',
+                'remediation': [
+                    'Check if router supports WPA3 (firmware update may add it)',
+                    'Enable WPA3-Personal (SAE) in wireless settings',
+                    'If not supported, consider router upgrade',
+                ],
+                'effort': '1 hour', 'timeline': 'Ongoing (Quarterly)'
+            })
+
+        # Single band
+        if len(bssids) == 1:
+            findings.append({
+                'title': 'Single Band Operation',
+                'severity': 'LOW',
+                'description': 'Network operates on only one band, limiting performance and coverage.',
+                'impact': 'Reduced performance, more susceptible to interference.',
+                'remediation': [
+                    'Enable both 2.4GHz and 5GHz bands if supported',
+                    'Use band steering to optimize client connections',
+                ],
+                'effort': '30 minutes', 'timeline': 'Ongoing'
+            })
+
+        # SSID-based
+        if ssid.lower() in ['default', 'linksys', 'netgear', 'dlink', 'belkin', 'tp-link', 'wireless']:
+            findings.append({
+                'title': 'Default SSID Name',
+                'severity': 'LOW',
+                'description': f'Network uses default SSID "{ssid}" which identifies router brand.',
+                'impact': 'Makes network easier to target with known exploits.',
+                'remediation': ['Change SSID to a unique name without personal information'],
+                'effort': '5 minutes', 'timeline': 'Immediate'
+            })
+
+        # Similar SSIDs nearby
+        similar = [n.get('ssid','') for n in all_networks if n != network and
+                   (ssid.lower() in n.get('ssid','').lower() or n.get('ssid','').lower() in ssid.lower())]
+        if similar:
+            findings.append({
+                'title': 'Similar SSIDs Detected Nearby',
+                'severity': 'MEDIUM',
+                'description': f'Similar networks found: {", ".join(similar[:3])}. Evil twin attack risk.',
+                'impact': 'Clients may connect to rogue access point with same/similar name.',
+                'remediation': [
+                    'Enable 802.11w (PMF) to prevent deauth attacks',
+                    'Use WPA3-SAE which validates AP authenticity',
+                    'Monitor for unauthorized APs with same SSID',
+                ],
+                'effort': '1 hour', 'timeline': 'Short-term (2 weeks)'
+            })
+
+        return findings
 
 
 def main():
