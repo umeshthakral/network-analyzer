@@ -425,6 +425,9 @@ class AttackDemo:
         tried = 0
         start_time = time.time()
         for pw in passwords:
+            if self.task_control and self.task_control.is_cancelled():
+                log(f"  [CANCELLED after {tried} attempts]")
+                break
             if not pw or len(pw) < 8: continue
             tried += 1
             if tried == 1 or tried % 100 == 0:
@@ -824,24 +827,43 @@ class AttackDemo:
         log("     LIVE ATTACK DEMONSTRATION - ALL ATTACKS")
         log("="*60)
         log(f"\n  Target: {ssid}")
-        log(f"  Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}\n")
+        log(f"  Date: {datetime.now().strftime('%Y-%m-%d %H:%M')}")
+        log(f"  Mode: Parallel execution (WiFi attacks serialized)\n")
 
-        demos = [
-            ("DEMO 1/4: WPS PIN Attack", self.demo_wps_attack),
-            ("DEMO 2/4: Dictionary Attack", self.demo_dictionary_attack),
-            ("DEMO 3/4: Password Extraction", self.demo_extract_passwords),
-            ("DEMO 4/4: Router Takeover", self.demo_router_takeover),
-        ]
-        success_count = 0
-        for name, demo_func in demos:
-            log(f"\n{'#'*60}\n  {name}\n{'#'*60}")
-            result = demo_func(network, log)
-            if 'ATTACK SUCCEEDED' in result: success_count += 1
+        import threading as _th
+
+        results = {}
+
+        def run_wps():
+            results['wps'] = self.demo_wps_attack(network, log)
+
+        def run_extract():
+            results['extract'] = self.demo_extract_passwords(network, log)
+
+        def run_router():
+            results['router'] = self.demo_router_takeover(network, log)
+
+        def run_dict():
+            results['dict'] = self.demo_dictionary_attack(network, log)
+
+        # Phase 1: Run WPS + Extract + Router in parallel (independent)
+        log(f"\n{'#'*60}\n  PHASE 1: WPS + Extract + Router (parallel)\n{'#'*60}")
+        t1 = _th.Thread(target=run_wps, daemon=True)
+        t2 = _th.Thread(target=run_extract, daemon=True)
+        t3 = _th.Thread(target=run_router, daemon=True)
+        t1.start(); t2.start(); t3.start()
+        t1.join(); t2.join(); t3.join()
+
+        # Phase 2: Dictionary attack (needs WiFi, must be serialized)
+        log(f"\n{'#'*60}\n  PHASE 2: Dictionary Attack (WiFi)\n{'#'*60}")
+        run_dict()
+
+        success_count = sum(1 for v in results.values() if 'ATTACK SUCCEEDED' in v)
 
         log(f"\n{'='*60}")
         log(f"\nDEMONSTRATION SUMMARY FOR CUSTOMER\n")
         log(f"  Network: {ssid}")
-        log(f"  Attacks Demonstrated: 4")
+        log(f"  Attacks Demonstrated: 4 (3 parallel + 1 WiFi)")
         log(f"  Successful Attacks: {success_count}/4")
         if success_count > 0:
             log(f"\n  YOUR NETWORK HAS {success_count} VULNERABILITIES!")

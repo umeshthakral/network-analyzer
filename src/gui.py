@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import ttk, scrolledtext, messagebox, filedialog
 import subprocess
 import os
+import queue
 import threading
 
 from scanner import WiFiSecurityScanner, NetworkDeviceScanner
@@ -62,8 +63,10 @@ class NetworkSecurityAuditor:
         self.report_generator = SecurityReportGenerator()
         self.remediation_engine = RemediationEngine()
         self.current_demo_network = None
+        self._log_queue = queue.Queue()
 
         self._build_gui()
+        self._process_log_queue()
 
     # =====================================================================
     # GUI
@@ -172,8 +175,19 @@ class NetworkSecurityAuditor:
     # =====================================================================
 
     def _log(self, text):
-        self.results_text.insert(tk.END, text + "\n")
-        self.results_text.see(tk.END); self.root.update()
+        """Thread-safe logging via queue."""
+        self._log_queue.put(text)
+
+    def _process_log_queue(self):
+        """Process log messages from the queue on the main thread."""
+        try:
+            while True:
+                msg = self._log_queue.get_nowait()
+                self.results_text.insert(tk.END, msg + "\n")
+                self.results_text.see(tk.END)
+        except queue.Empty:
+            pass
+        self.root.after(100, self._process_log_queue)
 
     def _clear(self):
         self.results_text.delete(1.0, tk.END)

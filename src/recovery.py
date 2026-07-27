@@ -219,6 +219,9 @@ class ActivePasswordRecovery:
 
         tried = 0
         for pw in passwords:
+            if self.task_control and self.task_control.is_cancelled():
+                log_callback(f"   Cancelled after {tried} attempts")
+                return None
             if not pw or len(pw) < 8: continue
             tried += 1
             if tried % 50 == 0: log_callback(f"   Progress: {tried} passwords tried...")
