@@ -11,8 +11,12 @@ import json
 import os
 import re
 import math
+import hashlib
 from datetime import datetime
+from pathlib import Path
 import threading
+import urllib.request
+import urllib.error
 
 class NetworkSecurityAuditor:
     def __init__(self, root):
@@ -26,14 +30,20 @@ class NetworkSecurityAuditor:
         self.selected_network = None
         self.analyzed_networks = []
 
+        # Wordlist directory
+        self.wordlist_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'wordlists')
+        os.makedirs(self.wordlist_dir, exist_ok=True)
+
         # Modules
         self.wifi_scanner = WiFiSecurityScanner()
         self.password_analyzer = PasswordStrengthAnalyzer()
         self.password_recovery = PasswordRecoveryTool()
-        self.active_recovery = ActivePasswordRecovery()
+        self.wordlist_manager = WordlistManager(self.wordlist_dir)
+        self.hibp_checker = HIBPChecker()
+        self.active_recovery = ActivePasswordRecovery(self.wordlist_manager)
         self.wps_scanner = WPSVulnerabilityScanner()
         self.crack_estimator = PasswordCrackEstimator()
-        self.dictionary_attacker = DictionaryAttackSimulator()
+        self.dictionary_attacker = DictionaryAttackSimulator(self.wordlist_manager)
         self.manual_analyzer = ManualNetworkAnalyzer()
         self.breach_checker = PasswordBreachChecker()
         self.router_checker = RouterConfigurationChecker()
@@ -90,6 +100,10 @@ class NetworkSecurityAuditor:
         tk.Button(sidebar, text="🚀 AUTO-CRACK Password", command=self.run_active_recovery,
                   font=("Arial", 11, "bold"), bg="#e74c3c", fg="white",
                   relief=tk.FLAT, padx=10, pady=7, cursor="hand2").pack(fill=tk.X, padx=10, pady=3)
+
+        tk.Button(sidebar, text="📥 Manage Wordlists", command=self.run_wordlist_manager,
+                  font=("Arial", 10), bg="#e67e22", fg="white",
+                  relief=tk.FLAT, padx=10, pady=5, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
 
         analyze_buttons = [
             ("🔑 Saved Password Check", self.run_password_recovery),
@@ -325,6 +339,7 @@ QUICK START: Click 'Scan WiFi Networks' in the sidebar to begin.
         self.update_status(f"Actively trying to recover password for: {ssid}...")
         self.append_results(f"🚀 AUTO-CRACK: Actively recovering password\n{'='*60}\n")
         self.append_results(f"Target: {ssid}")
+        self.append_results(f"Wordlist: {self.wordlist_manager.count()} passwords loaded")
         self.append_results(f"⚠️  Only do this on networks YOU OWN\n")
 
         def worker():
@@ -337,6 +352,76 @@ QUICK START: Click 'Scan WiFi Networks' in the sidebar to begin.
                 self.update_status("Recovery failed")
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def run_wordlist_manager(self):
+        """Download/refresh wordlists from public sources"""
+        self.clear_results()
+        self.update_status("Wordlist Manager...")
+        self.append_results("📥 WORDLIST MANAGER\n" + "="*60 + "\n")
+        self.append_results(f"Wordlist directory: {self.wordlist_dir}")
+        self.append_results(f"Currently loaded: {self.wordlist_manager.count()} passwords\n")
+
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Wordlist Manager")
+        dialog.geometry("550x400")
+        dialog.configure(bg="#34495e")
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        tk.Label(dialog, text="📥 Password Wordlist Manager",
+                 font=("Arial", 14, "bold"), bg="#34495e", fg="#ecf0f1").pack(pady=15)
+
+        tk.Label(dialog, text="Download real password dictionaries used by attackers:",
+                 font=("Arial", 10), bg="#34495e", fg="#bdc3c7").pack()
+
+        sources = [
+            ("SecLists Top 10,000", "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/Common-Credentials/10k-most-common.txt", "10k.txt"),
+            ("SecLists Top 100,000", "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/Common-Credentials/100k-most-common.txt", "100k.txt"),
+            ("SecLists Top 1 Million", "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/Common-Credentials/10-million-password-list-top-1000000.txt", "1m.txt"),
+            ("DarkWeb 2017 Top 10,000", "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/darkweb2017-top10000.txt", "darkweb10k.txt"),
+            ("Common WiFi Passwords", "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/WiFi-Cracking/README.md", "wifi.txt"),
+        ]
+
+        def download_source(name, url, filename):
+            self.append_results(f"\n⬇️  Downloading {name}...")
+            def w():
+                try:
+                    count = self.wordlist_manager.download_wordlist(url, filename, self.append_results)
+                    self.append_results(f"   ✅ Loaded {count} passwords from {name}")
+                    self.update_status(f"Downloaded {name}: {count} passwords")
+                except Exception as e:
+                    self.append_results(f"   ❌ Failed: {str(e)[:100]}")
+                    self.update_status(f"Failed: {name}")
+            threading.Thread(target=w, daemon=True).start()
+
+        for name, url, filename in sources:
+            btn_frame = tk.Frame(dialog, bg="#34495e")
+            btn_frame.pack(fill=tk.X, padx=20, pady=3)
+            tk.Label(btn_frame, text=name, font=("Arial", 10),
+                    bg="#34495e", fg="#ecf0f1", width=25, anchor=tk.W).pack(side=tk.LEFT)
+            tk.Button(btn_frame, text="⬇️ Download",
+                     command=lambda n=name, u=url, f=filename: download_source(n, u, f),
+                     font=("Arial", 9), bg="#3498db", fg="white", padx=10).pack(side=tk.RIGHT)
+
+        tk.Label(dialog, text="\nOr load a local wordlist file:",
+                 font=("Arial", 10), bg="#34495e", fg="#bdc3c7").pack(pady=(10,0))
+
+        def load_local():
+            fp = filedialog.askopenfilename(title="Select Wordlist File",
+                                            filetypes=[("Text files", "*.txt"), ("All files", "*.*")])
+            if fp:
+                count = self.wordlist_manager.load_local_file(fp)
+                self.append_results(f"\n✅ Loaded {count} passwords from: {fp}")
+                self.update_status(f"Loaded {count} local passwords")
+            dialog.destroy()
+
+        tk.Button(dialog, text="📂 Load Local Wordlist File", command=load_local,
+                 font=("Arial", 10), bg="#8e44ad", fg="white", padx=15, pady=5).pack(pady=10)
+
+        tk.Label(dialog, text="\n💡 Downloaded wordlists are cached locally.",
+                 font=("Arial", 9), bg="#34495e", fg="#95a5a6").pack()
+        tk.Button(dialog, text="Close", command=dialog.destroy,
+                 font=("Arial", 10), bg="#7f8c8d", fg="white", padx=15, pady=3).pack(pady=10)
 
     def run_password_recovery(self):
         self.clear_results()
@@ -590,34 +675,51 @@ QUICK START: Click 'Scan WiFi Networks' in the sidebar to begin.
         self.clear_results()
         self.update_status("Checking breach database...")
         self.append_results("🔎 PASSWORD BREACH DATABASE CHECK\n" + "="*60 + "\n")
+        self.append_results("Uses HaveIBeenPwned API (k-anonymity - your password is NEVER sent)\n")
 
         dialog = tk.Toplevel(self.root)
         dialog.title("Breach Database Check")
-        dialog.geometry("500x280")
+        dialog.geometry("500x300")
         dialog.configure(bg="#34495e")
         dialog.transient(self.root)
         dialog.grab_set()
 
-        tk.Label(dialog, text="Check Password Against Breach Database",
+        tk.Label(dialog, text="Check Password Against Real Breach Database",
                  font=("Arial", 14, "bold"), bg="#34495e", fg="#ecf0f1").pack(pady=15)
         tk.Label(dialog, text="Enter password to check:",
                  font=("Arial", 11), bg="#34495e", fg="#bdc3c7").pack(pady=(10, 0))
         pw_entry = tk.Entry(dialog, font=("Arial", 12), show="•", width=35)
         pw_entry.pack(pady=5)
-        tk.Label(dialog, text="This checks against known breaches (RockYou, Adobe, LinkedIn, etc.)",
-                 font=("Arial", 9), bg="#34495e", fg="#95a5a6").pack(pady=10)
+        tk.Label(dialog, text="🔒 Your password is NEVER sent - only first 5 chars of SHA-1 hash",
+                 font=("Arial", 9), bg="#34495e", fg="#95a5a6").pack(pady=5)
+        tk.Label(dialog, text="Checks against 800M+ real breached passwords (HaveIBeenPwned)",
+                 font=("Arial", 9), bg="#34495e", fg="#95a5a6").pack()
 
         def check():
             pw = pw_entry.get()
             dialog.destroy()
             self.append_results(f"Checking: {'*' * len(pw)}\n")
             def w():
-                r = self.breach_checker.check_breach(pw, "")
-                self.append_results(r)
+                # Try HIBP API first
+                self.append_results("Querying HaveIBeenPwned API...")
+                count, info = self.hibp_checker.check_password(pw)
+                if count == -1:
+                    self.append_results(f"⚠️  API unavailable: {info}")
+                    self.append_results("Falling back to local breach database...")
+                    r = self.breach_checker.check_breach(pw, "")
+                    self.append_results(r)
+                elif count == 0:
+                    self.append_results(f"\n✅ {info}")
+                    self.append_results(f"   Password NOT found in 800M+ breached passwords")
+                else:
+                    self.append_results(f"\n🔴 PASSWORD FOUND IN REAL BREACHES!")
+                    self.append_results(f"   {info}")
+                    self.append_results(f"\n🔴 CHANGE THIS PASSWORD IMMEDIATELY!")
+                    self.append_results(f"   Attackers use breach databases for credential stuffing")
                 self.update_status("Breach check complete")
             threading.Thread(target=w, daemon=True).start()
 
-        tk.Button(dialog, text="🔎 Check Breach Database", command=check,
+        tk.Button(dialog, text="🔎 Check Real Breach Database", command=check,
                   font=("Arial", 12, "bold"), bg="#e74c3c", fg="white",
                   padx=20, pady=8).pack(pady=15)
 
@@ -957,23 +1059,22 @@ class PasswordCrackEstimator:
 # =============================================================================
 
 class DictionaryAttackSimulator:
-    def __init__(self):
-        self.common = [
-            "password", "12345678", "123456789", "1234567890", "qwerty123",
-            "admin", "welcome", "letmein", "password123", "admin123",
-            "123456", "qwerty", "iloveyou", "sunshine", "princess",
-            "football", "monkey", "dragon", "master", "shadow",
-            "passw0rd", "p@ssword", "password1", "abc123", "123123",
-            "india123", "iloveindia", "delhi123", "mumbai123",
-        ]
+    def __init__(self, wordlist_manager=None):
+        self.wordlist_manager = wordlist_manager
 
     def simulate_attack(self, target, dict_type):
-        multipliers = {"Common passwords": 1, "RockYou leak": 3,
-                       "Extended dictionary": 5, "Combined wordlists": 10}
-        wordlist = self.common * multipliers.get(dict_type, 1)
+        # Use downloaded wordlists or fallback
+        if self.wordlist_manager and self.wordlist_manager.count() > 0:
+            wordlist = self.wordlist_manager.get_passwords()
+        else:
+            wordlist = ["password", "12345678", "admin", "qwerty", "letmein"]
+
+        multipliers = {"Common passwords": 1, "RockYou leak": 2,
+                       "Extended dictionary": 3, "Combined wordlists": 5}
+        wordlist = wordlist * multipliers.get(dict_type, 1)
 
         out = []
-        out.append(f"Dictionary: {dict_type} ({len(wordlist):,} entries)")
+        out.append(f"Dictionary: {dict_type} ({len(wordlist):,} entries from downloaded wordlists)")
 
         target_lower = target.lower()
         found = False
@@ -982,20 +1083,20 @@ class DictionaryAttackSimulator:
             if target == word or target_lower == word:
                 out.append(f"\n🔴 FOUND at position #{i+1:,}!")
                 out.append(f"   Cracked INSTANTLY (milliseconds)")
-                out.append(f"   This password is in common attack wordlists")
+                out.append(f"   This password is in real attack wordlists")
                 found = True
                 break
 
         if not found:
             for word in wordlist:
-                if word in target_lower or target_lower in word:
+                if len(word) > 3 and (word in target_lower or target_lower in word):
                     out.append(f"\n🟡 PARTIAL match: '{word}'")
                     out.append(f"   Attackers try variations of common passwords")
                     found = True
                     break
 
         if not found:
-            out.append(f"\n✅ Not found in common dictionary")
+            out.append(f"\n✅ Not found in {len(wordlist):,} passwords")
 
         out.append(f"\nVulnerability checks:")
         if target.isdigit(): out.append(f"  🔴 Numbers only")
@@ -1425,27 +1526,8 @@ Security is a PROCESS, not a one-time fix.
 # =============================================================================
 
 class ActivePasswordRecovery:
-    def __init__(self):
-        # Common passwords attackers try first
-        self.common_passwords = [
-            # Top 20 most common
-            "12345678", "password", "123456789", "1234567890",
-            "admin", "qwerty123", "password123", "admin123",
-            "123456", "qwerty", "letmein", "welcome",
-            "iloveyou", "sunshine", "princess", "football",
-            "monkey", "dragon", "master", "shadow",
-            # Number patterns
-            "00000000", "11111111", "12341234", "11223344",
-            "0987654321", "9876543210", "123456789a",
-            # Common router defaults
-            "password", "admin", "1234", "password1",
-            # Indian common
-            "india123", "iloveindia", "delhi123", "mumbai123",
-            "passwd", "pass123", "india@123", "password@123",
-            # Keyboard
-            "qwertyuiop", "asdfghjkl", "zxcvbnm123",
-            "1q2w3e4r", "qazwsxedc",
-        ]
+    def __init__(self, wordlist_manager=None):
+        self.wordlist_manager = wordlist_manager
 
         # Router default credentials by brand
         self.router_defaults = {
@@ -1494,19 +1576,24 @@ class ActivePasswordRecovery:
         # METHOD 2: Try connecting with common passwords
         # =====================================================================
         if not found_password and 'open' not in auth:
-            log(f"\n🔑 METHOD 2: Trying common passwords...")
-            log(f"   Testing {len(self.common_passwords)} common passwords against {ssid}")
+            log(f"\n🔑 METHOD 2: Trying dictionary attack...")
 
-            # Build targeted wordlist
-            targeted = list(self.common_passwords)
+            # Build targeted wordlist from downloaded wordlists
+            targeted = []
+            if self.wordlist_manager:
+                targeted = self.wordlist_manager.get_passwords()
+                log(f"   Using {len(targeted)} passwords from downloaded wordlists")
+            else:
+                # Fallback minimal list
+                targeted = ["12345678", "password", "admin", "qwerty123", "password123"]
+
+            log(f"   Testing against {ssid}...")
 
             # Add SSID-based guesses
             ssid_clean = re.sub(r'[^a-zA-Z0-9]', '', ssid.lower())
-            targeted.append(ssid_clean)
-            targeted.append(ssid_clean + "123")
-            targeted.append(ssid_clean + "@123")
-            targeted.append(ssid_clean + "1234")
-            targeted.append(ssid_clean[::-1])  # reversed SSID
+            ssid_guesses = [ssid_clean, ssid_clean + "123", ssid_clean + "@123",
+                          ssid_clean + "1234", ssid_clean[::-1]]
+            targeted = ssid_guesses + targeted
 
             # Add router brand defaults
             for brand_key, defaults in self.router_defaults.items():
@@ -1829,6 +1916,150 @@ class ActivePasswordRecovery:
 
         log_callback(f"   ❌ Could not access router with defaults")
         return False
+
+
+# =============================================================================
+# WORDLIST MANAGER - Downloads real password dictionaries from public sources
+# =============================================================================
+
+class WordlistManager:
+    def __init__(self, wordlist_dir):
+        self.wordlist_dir = wordlist_dir
+        self.passwords = []
+        self._load_cached()
+
+    def _load_cached(self):
+        """Load all cached wordlist files"""
+        self.passwords = []
+        if os.path.exists(self.wordlist_dir):
+            for f in sorted(os.listdir(self.wordlist_dir)):
+                if f.endswith('.txt'):
+                    fp = os.path.join(self.wordlist_dir, f)
+                    try:
+                        with open(fp, 'r', encoding='utf-8', errors='ignore') as fh:
+                            count = 0
+                            for line in fh:
+                                pw = line.strip()
+                                if pw and len(pw) >= 8:  # WiFi min is 8 chars
+                                    self.passwords.append(pw)
+                                    count += 1
+                    except:
+                        pass
+        # Deduplicate while preserving order
+        seen = set()
+        self.passwords = [x for x in self.passwords if not (x in seen or seen.add(x))]
+
+    def count(self):
+        return len(self.passwords)
+
+    def get_passwords(self):
+        if not self.passwords:
+            # Fallback minimal list
+            return ["12345678", "password", "admin", "qwerty123", "password123",
+                    "123456789", "welcome", "letmein", "iloveyou", "sunshine"]
+        return self.passwords
+
+    def download_wordlist(self, url, filename, log_callback=None):
+        """Download a wordlist from URL and cache it"""
+        def log(msg):
+            if log_callback: log_callback(msg)
+
+        filepath = os.path.join(self.wordlist_dir, filename)
+
+        # Check if already downloaded
+        if os.path.exists(filepath):
+            log(f"   Already cached: {filename}")
+            self._load_cached()
+            return self.count()
+
+        log(f"   Fetching from: {url[:80]}...")
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+            with urllib.request.urlopen(req, timeout=30) as response:
+                data = response.read().decode('utf-8', errors='ignore')
+
+            # Save to cache
+            with open(filepath, 'w', encoding='utf-8') as f:
+                f.write(data)
+
+            # Reload all passwords
+            self._load_cached()
+            log(f"   Downloaded {len(data.splitlines())} lines")
+            return self.count()
+
+        except urllib.error.HTTPError as e:
+            log(f"   HTTP Error {e.code}: {url}")
+            raise
+        except Exception as e:
+            log(f"   Download failed: {str(e)[:80]}")
+            raise
+
+    def load_local_file(self, filepath):
+        """Load passwords from a local file"""
+        if not os.path.exists(filepath):
+            return 0
+        try:
+            with open(filepath, 'r', encoding='utf-8', errors='ignore') as f:
+                count = 0
+                for line in f:
+                    pw = line.strip()
+                    if pw and len(pw) >= 8:
+                        self.passwords.append(pw)
+                        count += 1
+            # Deduplicate
+            seen = set()
+            self.passwords = [x for x in self.passwords if not (x in seen or seen.add(x))]
+            return self.count()
+        except:
+            return 0
+
+
+# =============================================================================
+# HAVE I BEEN PWNED API CHECKER - Real breach database check via k-anonymity
+# =============================================================================
+
+class HIBPChecker:
+    """Check passwords against real breach database using k-anonymity API"""
+    API_URL = "https://api.pwnedpasswords.com/range/"
+
+    def check_password(self, password):
+        """Check if password has been in real breaches. Returns (count, breaches_info)"""
+        sha1_hash = hashlib.sha1(password.encode('utf-8')).hexdigest().upper()
+        prefix = sha1_hash[:5]
+        suffix = sha1_hash[5:]
+
+        try:
+            req = urllib.request.Request(
+                self.API_URL + prefix,
+                headers={'User-Agent': 'NetworkSecurityAuditor', 'Add-Padding': 'true'}
+            )
+            with urllib.request.urlopen(req, timeout=10) as response:
+                data = response.read().decode('utf-8')
+
+            for line in data.splitlines():
+                parts = line.split(':')
+                if len(parts) == 2 and parts[0].strip() == suffix:
+                    count = int(parts[1].strip())
+                    return count, self._get_breach_info(count)
+
+            return 0, "Not found in any known breaches"
+
+        except Exception as e:
+            return -1, f"API error: {str(e)[:80]}"
+
+    def _get_breach_info(self, count):
+        if count > 10_000_000:
+            return f"Found {count:,} times - EXTREMELY common breach password"
+        elif count > 1_000_000:
+            return f"Found {count:,} times - Very common breach password"
+        elif count > 100_000:
+            return f"Found {count:,} times - Common breach password"
+        elif count > 10_000:
+            return f"Found {count:,} times"
+        elif count > 100:
+            return f"Found {count:,} times"
+        else:
+            return f"Found {count} times - Rare but still breached"
 
 
 def main():

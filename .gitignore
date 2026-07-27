@@ -27,3 +27,6 @@ Thumbs.db
 # Temp
 *.log
 *.tmp
+
+# Downloaded wordlists (large files)
+wordlists/
