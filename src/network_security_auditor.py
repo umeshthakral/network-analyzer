@@ -82,85 +82,68 @@ class NetworkSecurityAuditor:
         content_frame = tk.Frame(main_frame, bg="#2c3e50")
         content_frame.pack(fill=tk.BOTH, expand=True)
 
-        # Sidebar
-        sidebar = tk.Frame(content_frame, bg="#34495e", width=260)
-        sidebar.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 10))
-        sidebar.pack_propagate(False)
+        # Scrollable Sidebar
+        sidebar_container = tk.Frame(content_frame, bg="#34495e", width=260)
+        sidebar_container.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 10))
+        sidebar_container.pack_propagate(False)
 
-        tk.Label(sidebar, text="STEP 1: DISCOVER",
-                 font=("Arial", 11, "bold"), bg="#34495e", fg="#3498db").pack(pady=(15, 5), anchor=tk.W, padx=15)
+        sidebar_canvas = tk.Canvas(sidebar_container, bg="#34495e", width=250, highlightthickness=0)
+        sidebar_scrollbar = tk.Scrollbar(sidebar_container, orient=tk.VERTICAL, command=sidebar_canvas.yview)
+        sidebar_canvas.configure(yscrollcommand=sidebar_scrollbar.set)
 
-        tk.Button(sidebar, text="📡 Scan WiFi Networks", command=self.run_wifi_scan,
-                  font=("Arial", 11, "bold"), bg="#3498db", fg="white",
-                  relief=tk.FLAT, padx=15, pady=8, cursor="hand2").pack(fill=tk.X, padx=10, pady=3)
+        sidebar = tk.Frame(sidebar_canvas, bg="#34495e")
+        sidebar.bind("<Configure>", lambda e: sidebar_canvas.configure(scrollregion=sidebar_canvas.bbox("all")))
 
-        tk.Button(sidebar, text="🎯 Select Network", command=self.show_network_selector,
-                  font=("Arial", 10), bg="#2ecc71", fg="white",
-                  relief=tk.FLAT, padx=15, pady=6, cursor="hand2").pack(fill=tk.X, padx=10, pady=3)
+        sidebar_canvas.create_window((0, 0), window=sidebar, anchor=tk.NW, width=240)
+        sidebar_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sidebar_scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
 
-        tk.Label(sidebar, text="\nSTEP 2: ANALYZE SELECTED",
-                 font=("Arial", 11, "bold"), bg="#34495e", fg="#e67e22").pack(pady=(15, 5), anchor=tk.W, padx=15)
+        # Mouse wheel scrolling
+        def _on_mousewheel(event):
+            sidebar_canvas.yview_scroll(int(-1*(event.delta/120)), "units")
+        sidebar_canvas.bind_all("<MouseWheel>", _on_mousewheel, add="+")
 
-        tk.Button(sidebar, text="🚀 AUTO-CRACK Password", command=self.run_active_recovery,
-                  font=("Arial", 11, "bold"), bg="#e74c3c", fg="white",
-                  relief=tk.FLAT, padx=10, pady=7, cursor="hand2").pack(fill=tk.X, padx=10, pady=3)
+        def _section(title, color):
+            tk.Label(sidebar, text=title, font=("Arial", 10, "bold"),
+                    bg="#34495e", fg=color).pack(pady=(12, 3), anchor=tk.W, padx=12)
 
-        tk.Button(sidebar, text="📥 Manage Wordlists", command=self.run_wordlist_manager,
-                  font=("Arial", 10), bg="#e67e22", fg="white",
-                  relief=tk.FLAT, padx=10, pady=5, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
-
-        analyze_buttons = [
-            ("🔑 Saved Password Check", self.run_password_recovery),
-            ("🔓 WPS Vulnerability", self.run_wps_scan),
-            ("⚡ Crack Time Estimate", self.run_crack_estimator),
-            ("📖 Dictionary Attack Test", self.run_dictionary_attack),
-            ("🔍 Deep Password Analysis", self.run_password_analysis),
-            ("🌐 Router Config", self.run_router_check),
-            ("📱 Connected Devices", self.run_device_scan),
-        ]
-        for text, cmd in analyze_buttons:
+        def _btn(text, cmd, bg="#2980b9", bold=False):
             tk.Button(sidebar, text=text, command=cmd,
-                      font=("Arial", 10), bg="#2980b9", fg="white",
-                      relief=tk.FLAT, padx=10, pady=5, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
+                      font=("Arial", 10, "bold" if bold else "normal"), bg=bg, fg="white",
+                      relief=tk.FLAT, padx=10, pady=4, cursor="hand2").pack(fill=tk.X, padx=8, pady=1)
 
-        tk.Label(sidebar, text="\nSTEP 3: MY NETWORKS",
-                 font=("Arial", 11, "bold"), bg="#34495e", fg="#9b59b6").pack(pady=(15, 5), anchor=tk.W, padx=15)
+        _section("STEP 1: DISCOVER", "#3498db")
+        _btn("📡 Scan WiFi Networks", self.run_wifi_scan, "#3498db", True)
+        _btn("🎯 Select Network", self.show_network_selector, "#2ecc71")
 
-        tk.Button(sidebar, text="🖊️ Analyze My Network", command=self.run_manual_analysis,
-                  font=("Arial", 10), bg="#8e44ad", fg="white",
-                  relief=tk.FLAT, padx=10, pady=5, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
-        tk.Button(sidebar, text="🔎 Breach Database Check", command=self.run_breach_check,
-                  font=("Arial", 10), bg="#8e44ad", fg="white",
-                  relief=tk.FLAT, padx=10, pady=5, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
-        tk.Button(sidebar, text="📊 All Networks Scorecard", command=self.run_scorecard,
-                  font=("Arial", 10), bg="#8e44ad", fg="white",
-                  relief=tk.FLAT, padx=10, pady=5, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
+        _section("STEP 2: ANALYZE", "#e67e22")
+        _btn("🚀 AUTO-CRACK Password", self.run_active_recovery, "#e74c3c", True)
+        _btn("📥 Manage Wordlists", self.run_wordlist_manager, "#e67e22")
+        _btn("🔑 Saved Password Check", self.run_password_recovery)
+        _btn("🔓 WPS Vulnerability", self.run_wps_scan)
+        _btn("⚡ Crack Time Estimate", self.run_crack_estimator)
+        _btn("📖 Dictionary Attack Test", self.run_dictionary_attack)
+        _btn("🔍 Deep Password Analysis", self.run_password_analysis)
+        _btn("🌐 Router Config", self.run_router_check)
+        _btn("📱 Connected Devices", self.run_device_scan)
 
-        tk.Label(sidebar, text="\nSTEP 4: ADVANCED ATTACKS",
-                 font=("Arial", 11, "bold"), bg="#34495e", fg="#c0392b").pack(pady=(15, 5), anchor=tk.W, padx=15)
+        _section("STEP 3: MY NETWORKS", "#9b59b6")
+        _btn("🖊️ Analyze My Network", self.run_manual_analysis, "#8e44ad")
+        _btn("🔎 Breach Database Check", self.run_breach_check, "#8e44ad")
+        _btn("📊 All Networks Scorecard", self.run_scorecard, "#8e44ad")
 
-        tk.Button(sidebar, text="⚔️ Attack Surface Scan", command=self.run_attack_surface,
-                  font=("Arial", 10), bg="#c0392b", fg="white",
-                  relief=tk.FLAT, padx=10, pady=5, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
-        tk.Button(sidebar, text="📐 Security Standards", command=self.run_standards_check,
-                  font=("Arial", 10), bg="#c0392b", fg="white",
-                  relief=tk.FLAT, padx=10, pady=5, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
+        _section("STEP 4: ATTACKS", "#c0392b")
+        _btn("⚔️ Attack Surface Scan", self.run_attack_surface, "#c0392b")
+        _btn("📐 Security Standards", self.run_standards_check, "#c0392b")
 
-        tk.Label(sidebar, text="\nSTEP 5: REPORT & FIX",
-                 font=("Arial", 11, "bold"), bg="#34495e", fg="#27ae60").pack(pady=(15, 5), anchor=tk.W, padx=15)
+        _section("STEP 5: REPORT", "#27ae60")
+        _btn("📊 Full Security Audit", self.run_full_audit, "#27ae60", True)
+        _btn("📝 Remediation Report", self.run_remediation_report, "#e67e22", True)
+        _btn("🛡️ Remediation Guide", self.show_remediation)
+        _btn("📋 Export Report", self.generate_report)
 
-        tk.Button(sidebar, text="📊 Full Security Audit", command=self.run_full_audit,
-                  font=("Arial", 10, "bold"), bg="#27ae60", fg="white",
-                  relief=tk.FLAT, padx=10, pady=6, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
-        tk.Button(sidebar, text="📝 Remediation Report", command=self.run_remediation_report,
-                  font=("Arial", 10, "bold"), bg="#e67e22", fg="white",
-                  relief=tk.FLAT, padx=10, pady=5, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
-        tk.Button(sidebar, text="🛡️ Remediation Guide", command=self.show_remediation,
-                  font=("Arial", 10), bg="#27ae60", fg="white",
-                  relief=tk.FLAT, padx=10, pady=5, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
-        tk.Button(sidebar, text="📋 Export Report", command=self.generate_report,
-                  font=("Arial", 10), bg="#27ae60", fg="white",
-                  relief=tk.FLAT, padx=10, pady=5, cursor="hand2").pack(fill=tk.X, padx=10, pady=2)
+        # Bottom padding
+        tk.Label(sidebar, text="", bg="#34495e").pack(pady=5)
 
         # Content area
         self.content_area = tk.Frame(content_frame, bg="#ecf0f1", relief=tk.RAISED, bd=2)
