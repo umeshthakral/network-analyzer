@@ -16,6 +16,7 @@ from standards import (SecurityStandardsChecker, RemediationReportGenerator,
 from reports import SecurityReportGenerator, RemediationEngine
 from core.wordlist_manager import WordlistManager
 from core.hibp_checker import HIBPChecker
+from core.session_logger import SessionLogger
 
 
 class NetworkSecurityAuditor:
@@ -30,8 +31,11 @@ class NetworkSecurityAuditor:
         self.analyzed_networks = []
 
         wordlist_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'wordlists')
+        log_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'logs')
         os.makedirs(wordlist_dir, exist_ok=True)
+        os.makedirs(log_dir, exist_ok=True)
 
+        self.session_logger = SessionLogger(log_dir)
         self.wordlist_manager = WordlistManager(wordlist_dir)
         self.wifi_scanner = WiFiSecurityScanner()
         self.password_analyzer = PasswordStrengthAnalyzer()
@@ -123,6 +127,7 @@ class NetworkSecurityAuditor:
         _b("Full Security Audit", self._full_audit, "#27ae60", True)
         _b("Remediation Report", self._remediation_report, "#e67e22", True)
         _b("Remediation Guide", self._show_remediation)
+        _b("Final Report", self._final_report, "#e67e22", True)
         _b("Export Report", self._export_report)
         tk.Label(sidebar, text="", bg="#34495e").pack(pady=5)
 
@@ -513,41 +518,84 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
     def _demo_wps(self):
         if not self._need_sel(): return
         self._clear(); self._status("WPS Demo...")
+        ssid = self.selected_network.get('ssid')
         def w():
             r = self.attack_demo.demo_wps_attack(self.selected_network, self._log)
+            success = 'ATTACK SUCCEEDED' in r
+            self.session_logger.log_finding('WPS Attack', ssid, success,
+                {'method': 'WPS PIN brute-force via netsh', 'encryption': self.selected_network.get('authentication','')},
+                password_found='(via WPS - no password needed)' if success else None)
             self._log(r); self._status("WPS Demo complete")
         threading.Thread(target=w, daemon=True).start()
 
     def _demo_dict(self):
         if not self._need_sel(): return
         self._clear(); self._status("Dictionary Demo...")
+        ssid = self.selected_network.get('ssid')
         def w():
             r = self.attack_demo.demo_dictionary_attack(self.selected_network, self._log)
+            success = 'ATTACK SUCCEEDED' in r
+            pw = None
+            if success:
+                import re; m = re.search(r"YOUR PASSWORD: '([^']+)'", r)
+                if m: pw = m.group(1)
+            self.session_logger.log_finding('Dictionary Attack', ssid, success,
+                {'method': 'Dictionary brute-force', 'wordlist_size': self.wordlist_manager.count()},
+                password_found=pw)
             self._log(r); self._status("Dictionary Demo complete")
         threading.Thread(target=w, daemon=True).start()
 
     def _demo_extract(self):
         if not self._need_sel(): return
         self._clear(); self._status("Extraction Demo...")
+        ssid = self.selected_network.get('ssid')
         def w():
             r = self.attack_demo.demo_extract_passwords(self.selected_network, self._log)
+            success = 'ATTACK SUCCEEDED' in r
+            pw = None
+            if success:
+                import re; m = re.search(r"Password extracted = '([^']+)'", r)
+                if m: pw = m.group(1)
+            self.session_logger.log_finding('Password Extraction', ssid, success,
+                {'method': 'Windows netsh key=clear', 'registry_path': 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\NetworkList\\Profiles'},
+                password_found=pw)
             self._log(r); self._status("Extraction Demo complete")
         threading.Thread(target=w, daemon=True).start()
 
     def _demo_router(self):
         if not self._need_sel(): return
         self._clear(); self._status("Router Demo...")
+        ssid = self.selected_network.get('ssid')
         def w():
             r = self.attack_demo.demo_router_takeover(self.selected_network, self._log)
+            success = 'ATTACK SUCCEEDED' in r
+            pw = None
+            if success:
+                import re; m = re.search(r'Credentials: ([^\s]+) / ([^\s]+)', r)
+                if m: pw = f"{m.group(1)}/{m.group(2)}"
+            self.session_logger.log_finding('Router Takeover', ssid, success,
+                {'method': 'HTTP Basic Auth brute-force', 'credentials_tested': 7},
+                password_found=pw)
             self._log(r); self._status("Router Demo complete")
         threading.Thread(target=w, daemon=True).start()
 
     def _demo_all(self):
         if not self._need_sel(): return
         self._clear(); self._status("Running ALL Demos...")
+        ssid = self.selected_network.get('ssid')
         def w():
             r = self.attack_demo.demo_all_attacks(self.selected_network, self.scanned_networks, self._log)
-            self._log(r); self._status("All Demos complete")
+            self._log(r)
+            findings = self.session_logger.get_findings()
+            successful = self.session_logger.get_successful()
+            self._log(f"\n{'='*60}")
+            self._log(f"SESSION SUMMARY:")
+            self._log(f"  Total attacks: {len(findings)}")
+            self._log(f"  Successful: {len(successful)}")
+            for f in successful:
+                self._log(f"  - {f['attack_type']}: {f.get('password_found', 'N/A')}")
+            self._log(f"\nReport saved to: logs/session_log.json")
+            self._status("All Demos complete")
         threading.Thread(target=w, daemon=True).start()
 
     # =====================================================================
@@ -583,12 +631,30 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
     def _show_remediation(self):
         self._run_bg("REMEDIATION GUIDE", self.remediation_engine.get_remediation_guide)
 
+    def _final_report(self):
+        self._clear(); self._status("Generating final report...")
+        report = self.session_logger.generate_report()
+        if report:
+            self._log(report)
+            self._log(f"\nReport also saved to: logs/session_log.json")
+            self._status("Final report generated")
+        else:
+            self._log("No findings recorded yet. Run attack demos first.")
+            self._log("Click 'RUN ALL DEMOS' to test all attack vectors.")
+            self._status("No findings")
+
     def _export_report(self):
         self._clear(); self._status("Exporting report...")
         fp = filedialog.asksaveasfilename(defaultextension=".html",
                                           filetypes=[("HTML", "*.html"), ("JSON", "*.json"), ("Text", "*.txt")])
         if fp:
-            self.report_generator.generate_report(fp)
+            if fp.endswith('.json'):
+                self.session_logger.export_json(fp)
+            else:
+                report = self.session_logger.generate_report()
+                if report:
+                    with open(fp, 'w') as f:
+                        f.write(report if fp.endswith('.txt') else f"<html><body><pre>{report}</pre></body></html>")
             self._log(f"Report saved: {fp}"); self._status("Report exported")
         else:
             self._status("Export cancelled")
