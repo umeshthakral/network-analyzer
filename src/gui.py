@@ -223,6 +223,7 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
                     self._log("Scan failed. Run as Administrator."); self._status("Scan failed"); return
                 self.scanned_networks = self.wifi_scanner.parse_networks(r.stdout)
                 self._log(self.wifi_scanner.format_scan_report(self.scanned_networks))
+                self.session_logger.log_scan(len(self.scanned_networks), self.scanned_networks)
                 if self.scanned_networks:
                     self._log(f"\nFound {len(self.scanned_networks)} networks")
                     self._log("NEXT: Click 'Select Network' to pick one to analyze")
@@ -288,6 +289,8 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
         self._log(f"Wordlist: {self.wordlist_manager.count()} passwords loaded\n")
         def w():
             self.active_recovery.crack_password(self.selected_network, self._log)
+            self.session_logger.log('AUTO_CRACK', 'Full auto-crack attempt', ssid, True,
+                                    {'wordlist_size': self.wordlist_manager.count()})
             self._status("Auto-crack complete")
         threading.Thread(target=w, daemon=True).start()
 
@@ -465,6 +468,7 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
                 self._log(r)
                 score = self.manual_analyzer.last_score
                 if score: self.analyzed_networks.append({'ssid': ssid, 'score': score, 'encryption': enc, 'brand': brand})
+                self.session_logger.log_analysis('Manual Network Analysis', ssid, score.get('score', 0) if score else 0)
                 self._status("Manual analysis complete")
             threading.Thread(target=w, daemon=True).start()
         tk.Button(dlg, text="Analyze Network Security", command=submit,
@@ -482,9 +486,11 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
         tk.Label(dlg, text="Uses HaveIBeenPwned API (k-anonymity - password NEVER sent)",
                  font=("Arial", 9), bg="#34495e", fg="#95a5a6").pack(pady=10)
         def submit():
-            dlg.destroy(); self._log(f"Checking: {'*' * len(pw.get())}\nQuerying HIBP API...")
+            pwd = pw.get()
+            dlg.destroy(); self._log(f"Checking: {'*' * len(pwd)}\nQuerying HIBP API...")
             def w():
-                count, info = self.hibp_checker.check_password(pw.get())
+                count, info = self.hibp_checker.check_password(pwd)
+                self.session_logger.log_breach_check(pwd, count)
                 if count == -1: self._log(f"API unavailable: {info}")
                 elif count == 0: self._log(f"Not found in 800M+ breached passwords")
                 else: self._log(f"FOUND in real breaches! {info}\nCHANGE THIS PASSWORD!")
@@ -617,7 +623,8 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
                 self._log(f"\nStep 6: Attack Surface\n"); self._log(self.attack_detector.scan_attack_surface(self.selected_network, self.scanned_networks))
                 self._log(f"\nStep 7: Security Standards\n"); self._log(self.standards_checker.check_standards(self.selected_network))
                 self._log(f"\n{'='*60}\nFull audit complete for: {ssid}")
-                self._log("NEXT: Click 'Remediation Report' for professional recommendations")
+                self._log("NEXT: Click 'Final Report' for comprehensive results")
+                self.session_logger.log('FULL_AUDIT', 'Complete security audit (7 modules)', ssid, True)
                 self._status("Full audit complete")
             except Exception as e:
                 self._log(f"Error: {str(e)}"); self._status("Audit failed")
