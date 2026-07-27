@@ -1,0 +1,594 @@
+"""GUI and application orchestrator for Network Security Auditor."""
+
+import tkinter as tk
+from tkinter import ttk, scrolledtext, messagebox, filedialog
+import subprocess
+import os
+import threading
+
+from scanner import WiFiSecurityScanner, NetworkDeviceScanner
+from password_tools import (PasswordStrengthAnalyzer, PasswordCrackEstimator,
+                            DictionaryAttackSimulator, PasswordBreachChecker)
+from recovery import PasswordRecoveryTool, WPSVulnerabilityScanner, ActivePasswordRecovery
+from attacks import AdvancedAttackDetector, AttackDemo
+from standards import (SecurityStandardsChecker, RemediationReportGenerator,
+                       ManualNetworkAnalyzer, NetworkScorecard, RouterConfigurationChecker)
+from reports import SecurityReportGenerator, RemediationEngine
+from core.wordlist_manager import WordlistManager
+from core.hibp_checker import HIBPChecker
+
+
+class NetworkSecurityAuditor:
+    def __init__(self, root):
+        self.root = root
+        self.root.title("Network Security Auditor & Remediation Tool")
+        self.root.geometry("1200x800")
+        self.root.configure(bg="#2c3e50")
+
+        self.scanned_networks = []
+        self.selected_network = None
+        self.analyzed_networks = []
+
+        wordlist_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'wordlists')
+        os.makedirs(wordlist_dir, exist_ok=True)
+
+        self.wordlist_manager = WordlistManager(wordlist_dir)
+        self.wifi_scanner = WiFiSecurityScanner()
+        self.password_analyzer = PasswordStrengthAnalyzer()
+        self.password_recovery = PasswordRecoveryTool()
+        self.wps_scanner = WPSVulnerabilityScanner()
+        self.crack_estimator = PasswordCrackEstimator()
+        self.dictionary_attacker = DictionaryAttackSimulator(self.wordlist_manager)
+        self.manual_analyzer = ManualNetworkAnalyzer()
+        self.breach_checker = PasswordBreachChecker()
+        self.hibp_checker = HIBPChecker()
+        self.active_recovery = ActivePasswordRecovery(self.wordlist_manager)
+        self.router_checker = RouterConfigurationChecker()
+        self.device_scanner = NetworkDeviceScanner()
+        self.attack_detector = AdvancedAttackDetector()
+        self.standards_checker = SecurityStandardsChecker()
+        self.attack_demo = AttackDemo(self.wordlist_manager)
+        self.remediation_reporter = RemediationReportGenerator()
+        self.report_generator = SecurityReportGenerator()
+        self.remediation_engine = RemediationEngine()
+
+        self._build_gui()
+
+    # =====================================================================
+    # GUI
+    # =====================================================================
+
+    def _build_gui(self):
+        main_frame = tk.Frame(self.root, bg="#2c3e50")
+        main_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+
+        # Header
+        hf = tk.Frame(main_frame, bg="#34495e", height=80)
+        hf.pack(fill=tk.X, pady=(0, 10)); hf.pack_propagate(False)
+        tk.Label(hf, text="Network Security Auditor", font=("Arial", 22, "bold"),
+                 bg="#34495e", fg="#ecf0f1").pack(side=tk.LEFT, padx=20, pady=20)
+        self.selected_label = tk.Label(hf, text="No network selected - Run WiFi Scan first",
+                                       font=("Arial", 11), bg="#e74c3c", fg="white", padx=15, pady=5)
+        self.selected_label.pack(side=tk.RIGHT, padx=20, pady=20)
+
+        # Content
+        cf = tk.Frame(main_frame, bg="#2c3e50"); cf.pack(fill=tk.BOTH, expand=True)
+
+        # Scrollable sidebar
+        sc = tk.Frame(cf, bg="#34495e", width=260); sc.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 10))
+        sc.pack_propagate(False)
+        canvas = tk.Canvas(sc, bg="#34495e", width=250, highlightthickness=0)
+        sbar = tk.Scrollbar(sc, orient=tk.VERTICAL, command=canvas.yview)
+        canvas.configure(yscrollcommand=sbar.set)
+        sidebar = tk.Frame(canvas, bg="#34495e")
+        sidebar.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=sidebar, anchor=tk.NW, width=240)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True); sbar.pack(side=tk.RIGHT, fill=tk.Y)
+        canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-1*(e.delta/120)), "units"), add="+")
+
+        def _s(title, color):
+            tk.Label(sidebar, text=title, font=("Arial", 10, "bold"),
+                    bg="#34495e", fg=color).pack(pady=(12, 3), anchor=tk.W, padx=12)
+        def _b(text, cmd, bg="#2980b9", bold=False):
+            tk.Button(sidebar, text=text, command=cmd, font=("Arial", 10, "bold" if bold else "normal"),
+                      bg=bg, fg="white", relief=tk.FLAT, padx=10, pady=4, cursor="hand2").pack(fill=tk.X, padx=8, pady=1)
+
+        _s("STEP 1: DISCOVER", "#3498db")
+        _b("Scan WiFi Networks", self._scan_wifi, "#3498db", True)
+        _b("Select Network", self._select_network, "#2ecc71")
+        _s("STEP 2: ANALYZE", "#e67e22")
+        _b("AUTO-CRACK Password", self._auto_crack, "#e74c3c", True)
+        _b("Manage Wordlists", self._manage_wordlists, "#e67e22")
+        _b("Saved Password Check", self._check_saved)
+        _b("WPS Vulnerability", self._check_wps)
+        _b("Crack Time Estimate", self._crack_time)
+        _b("Dictionary Attack Test", self._dict_attack)
+        _b("Deep Password Analysis", self._pwd_analysis)
+        _b("Router Config", self._router_check)
+        _b("Connected Devices", self._device_scan)
+        _s("STEP 3: MY NETWORKS", "#9b59b6")
+        _b("Analyze My Network", self._manual_analysis, "#8e44ad")
+        _b("Breach Database Check", self._breach_check, "#8e44ad")
+        _b("All Networks Scorecard", self._scorecard, "#8e44ad")
+        _s("STEP 4: ATTACKS", "#c0392b")
+        _b("Attack Surface Scan", self._attack_surface, "#c0392b")
+        _b("Security Standards", self._standards, "#c0392b")
+        _s("LIVE ATTACK DEMOS", "#e74c3c")
+        _b("Demo: WPS PIN Crack", self._demo_wps, "#e74c3c", True)
+        _b("Demo: Dictionary Attack", self._demo_dict, "#e74c3c")
+        _b("Demo: Extract Saved Pwd", self._demo_extract, "#e74c3c")
+        _b("Demo: Router Takeover", self._demo_router, "#e74c3c")
+        _b("RUN ALL DEMOS", self._demo_all, "#c0392b", True)
+        _s("STEP 5: REPORT", "#27ae60")
+        _b("Full Security Audit", self._full_audit, "#27ae60", True)
+        _b("Remediation Report", self._remediation_report, "#e67e22", True)
+        _b("Remediation Guide", self._show_remediation)
+        _b("Export Report", self._export_report)
+        tk.Label(sidebar, text="", bg="#34495e").pack(pady=5)
+
+        # Content area
+        ca = tk.Frame(cf, bg="#ecf0f1", relief=tk.RAISED, bd=2); ca.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
+        self.results_text = scrolledtext.ScrolledText(ca, font=("Consolas", 10),
+                                                       bg="#2c3e50", fg="#ecf0f1", wrap=tk.WORD)
+        self.results_text.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+
+        self.status_bar = tk.Label(main_frame, text="Ready - Click 'Scan WiFi Networks' to begin",
+                                   font=("Arial", 10), bg="#27ae60", fg="white", relief=tk.SUNKEN)
+        self.status_bar.pack(fill=tk.X, pady=(10, 0))
+        self._welcome()
+
+    # =====================================================================
+    # Helpers
+    # =====================================================================
+
+    def _log(self, text):
+        self.results_text.insert(tk.END, text + "\n")
+        self.results_text.see(tk.END); self.root.update()
+
+    def _clear(self):
+        self.results_text.delete(1.0, tk.END)
+
+    def _status(self, msg):
+        self.status_bar.config(text=msg); self.root.update()
+
+    def _update_indicator(self):
+        if self.selected_network:
+            ssid = self.selected_network.get('ssid', 'Unknown')
+            self.selected_label.config(text=f"SELECTED: {ssid}", bg="#27ae60", fg="white")
+        else:
+            self.selected_label.config(text="No network selected - Run WiFi Scan first", bg="#e74c3c", fg="white")
+
+    def _need_sel(self):
+        if not self.selected_network:
+            self._log("No network selected. First: Scan WiFi Networks, Then: Select Network")
+            return False
+        return True
+
+    def _run_bg(self, title, func):
+        self._clear(); self._status(f"Running {title}...")
+        self._log(f"{title}\n{'='*60}\n")
+        def w():
+            try:
+                r = func()
+                self._log(r); self._status(f"{title} complete")
+            except Exception as e:
+                self._log(f"Error: {str(e)}"); self._status("Failed")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _dialog_entry(self, title, fields, callback, bg="#34495e"):
+        dlg = tk.Toplevel(self.root); dlg.title(title); dlg.configure(bg=bg)
+        dlg.transient(self.root); dlg.grab_set()
+        dlg.geometry("450x" + str(100 + len(fields)*50))
+        entries = {}
+        for label, show in fields:
+            tk.Label(dlg, text=label, font=("Arial", 11), bg=bg, fg="#bdc3c7").pack(pady=(10, 0))
+            e = tk.Entry(dlg, font=("Arial", 12), show=show or "", width=35)
+            e.pack(pady=5); entries[label] = e
+        def submit():
+            vals = {k: v.get() for k, v in entries.items()}; dlg.destroy(); callback(vals)
+        tk.Button(dlg, text="Submit", command=submit, font=("Arial", 12),
+                  bg="#27ae60", fg="white").pack(pady=15)
+
+    def _welcome(self):
+        self._clear(); self._log("""
+NETWORK SECURITY AUDITOR
+
+WORKFLOW:
+  STEP 1 -> Click 'Scan WiFi Networks' to discover nearby networks
+  STEP 2 -> Click 'Select Network' to pick which one to analyze
+  STEP 3 -> Run analysis modules on the SELECTED network only
+  STEP 4 -> Run Live Attack Demos to show real vulnerabilities
+  STEP 5 -> Generate reports & apply remediation fixes
+
+QUICK START: Click 'Scan WiFi Networks' to begin.
+""")
+
+    # =====================================================================
+    # STEP 1: DISCOVER
+    # =====================================================================
+
+    def _scan_wifi(self):
+        self._clear(); self._status("Scanning WiFi networks...")
+        self._log("SCANNING WIFI NETWORKS...\n")
+        def w():
+            try:
+                r = subprocess.run(['netsh', 'wlan', 'show', 'networks', 'mode=bssid'],
+                                 capture_output=True, text=True)
+                if r.returncode != 0:
+                    self._log("Scan failed. Run as Administrator."); self._status("Scan failed"); return
+                self.scanned_networks = self.wifi_scanner.parse_networks(r.stdout)
+                self._log(self.wifi_scanner.format_scan_report(self.scanned_networks))
+                if self.scanned_networks:
+                    self._log(f"\nFound {len(self.scanned_networks)} networks")
+                    self._log("NEXT: Click 'Select Network' to pick one to analyze")
+                    self._status(f"Scan complete - {len(self.scanned_networks)} networks found")
+                else:
+                    self._log("No networks found"); self._status("No networks found")
+            except Exception as e:
+                self._log(f"Error: {str(e)}"); self._status("Scan failed")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _select_network(self):
+        if not self.scanned_networks:
+            self._clear(); self._log("No networks scanned yet. Click 'Scan WiFi Networks' first.")
+            self._status("Scan first"); return
+
+        self._clear()
+        self._log("SELECT NETWORK TO ANALYZE\n" + "="*60 + "\n")
+        self._log(self.wifi_scanner.format_scan_report(self.scanned_networks))
+
+        dlg = tk.Toplevel(self.root); dlg.title("Select Network"); dlg.geometry("550x300")
+        dlg.configure(bg="#34495e"); dlg.transient(self.root); dlg.grab_set()
+
+        tk.Label(dlg, text="Select Network to Analyze", font=("Arial", 14, "bold"),
+                 bg="#34495e", fg="#ecf0f1").pack(pady=15)
+
+        choices = []
+        for i, net in enumerate(self.scanned_networks):
+            ssid = net.get('ssid', 'Unknown'); auth = net.get('authentication', 'Unknown')
+            bssids = net.get('bssids', [])
+            signal = bssids[0].get('signal', 'N/A') if bssids else 'N/A'
+            rating, icon = self.wifi_scanner.get_security_rating(net)
+            choices.append(f"{i+1}. {ssid}  |  {auth}  |  Signal: {signal}  |  {icon} {rating}")
+
+        sv = tk.StringVar(value=choices[0] if choices else "")
+        ttk.Combobox(dlg, textvariable=sv, values=choices, state="readonly",
+                     width=55, font=("Consolas", 10)).pack(pady=15)
+
+        def select():
+            idx = choices.index(sv.get())
+            self.selected_network = self.scanned_networks[idx]
+            ssid = self.selected_network.get('ssid', 'Unknown')
+            dlg.destroy()
+            self._clear()
+            self._log(f"SELECTED NETWORK: {ssid}\n{'='*60}")
+            self._log(self.wifi_scanner.format_single_network(self.selected_network))
+            self._log(f"\nAll analysis now focused on: {ssid}")
+            self._log("NEXT: Run any analysis module from Step 2")
+            self._update_indicator(); self._status(f"Selected: {ssid}")
+
+        tk.Button(dlg, text="Select This Network", command=select,
+                  font=("Arial", 12, "bold"), bg="#27ae60", fg="white",
+                  padx=25, pady=8).pack(pady=10)
+
+    # =====================================================================
+    # STEP 2: ANALYZE
+    # =====================================================================
+
+    def _auto_crack(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("Auto-cracking...")
+        ssid = self.selected_network.get('ssid')
+        self._log(f"AUTO-CRACK: {ssid}\n{'='*60}\n")
+        self._log(f"Wordlist: {self.wordlist_manager.count()} passwords loaded\n")
+        def w():
+            self.active_recovery.crack_password(self.selected_network, self._log)
+            self._status("Auto-crack complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _manage_wordlists(self):
+        self._clear(); self._status("Wordlist Manager...")
+        self._log(f"WORDLIST MANAGER\n{'='*60}\n")
+        stats = self.wordlist_manager.get_stats()
+        self._log(f"DB: {stats['total']:,} passwords | {len(stats['sources'])} sources\n")
+
+        dlg = tk.Toplevel(self.root); dlg.title("Wordlist Manager"); dlg.geometry("550x400")
+        dlg.configure(bg="#34495e"); dlg.transient(self.root); dlg.grab_set()
+        tk.Label(dlg, text="Password Wordlist Manager", font=("Arial", 14, "bold"),
+                 bg="#34495e", fg="#ecf0f1").pack(pady=15)
+
+        tk.Label(dlg, text=f"Database: {stats['total']:,} unique passwords | {len(stats['sources'])} sources",
+                 font=("Arial", 10, "bold"), bg="#34495e", fg="#2ecc71").pack(pady=5)
+
+        sources = [
+            ("SecLists Top 10K", "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/Common-Credentials/10k-most-common.txt", "SecLists-10K"),
+            ("NCSC Top 100K", "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/Common-Credentials/100k-most-used-passwords-NCSC.txt", "NCSC-100K"),
+            ("DarkWeb 2017 10K", "https://raw.githubusercontent.com/danielmiessler/SecLists/master/Passwords/Common-Credentials/darkweb2017_top-10000.txt", "DarkWeb-10K"),
+        ]
+
+        def download(name, url, src):
+            self._log(f"\nDownloading {name}...")
+            def w():
+                try:
+                    c = self.wordlist_manager.download_wordlist(url, src, self._log)
+                    self._log(f"   DB now has {c:,} passwords"); self._status(f"Imported {name}")
+                except Exception as e:
+                    self._log(f"   Failed: {str(e)[:100]}"); self._status("Failed")
+            threading.Thread(target=w, daemon=True).start()
+
+        def update(name, url, src):
+            self._log(f"\nUpdating {name}...")
+            def w():
+                try:
+                    c = self.wordlist_manager.update_source(src, self._log)
+                    self._log(f"   Updated: {c:,} passwords"); self._status(f"Updated {name}")
+                except Exception as e:
+                    self._log(f"   Failed: {str(e)[:100]}"); self._status("Failed")
+            threading.Thread(target=w, daemon=True).start()
+
+        for name, url, src_name in sources:
+            bf = tk.Frame(dlg, bg="#34495e"); bf.pack(fill=tk.X, padx=20, pady=2)
+            already = any(s[0] == src_name for s in stats['sources'])
+            tk.Label(bf, text=name, font=("Arial", 10), bg="#34495e", fg="#ecf0f1",
+                    width=20, anchor=tk.W).pack(side=tk.LEFT)
+            if already:
+                tk.Button(bf, text="Update", command=lambda n=name, u=url, s=src_name: update(n, u, s),
+                         font=("Arial", 9), bg="#f39c12", fg="white", padx=8).pack(side=tk.RIGHT)
+            else:
+                tk.Button(bf, text="Import", command=lambda n=name, u=url, s=src_name: download(n, u, s),
+                         font=("Arial", 9), bg="#3498db", fg="white", padx=8).pack(side=tk.RIGHT)
+
+        def load_local():
+            fp = filedialog.askopenfilename(title="Select Wordlist", filetypes=[("Text", "*.txt"), ("All", "*.*")])
+            if fp:
+                c = self.wordlist_manager.load_local_file(fp)
+                self._log(f"\nLoaded {c} passwords from: {fp}")
+            dlg.destroy()
+
+        tk.Button(dlg, text="Load Local Wordlist File", command=load_local,
+                  font=("Arial", 10), bg="#8e44ad", fg="white", padx=15, pady=5).pack(pady=10)
+        tk.Button(dlg, text="Close", command=dlg.destroy,
+                  font=("Arial", 10), bg="#7f8c8d", fg="white", padx=15, pady=3).pack(pady=10)
+
+    def _check_saved(self):
+        if not self._need_sel(): return
+        self._run_bg(f"SAVED PASSWORD CHECK: {self.selected_network.get('ssid')}",
+                     lambda: self.password_recovery.recover_passwords(self.selected_network))
+
+    def _check_wps(self):
+        if not self._need_sel(): return
+        self._run_bg(f"WPS CHECK: {self.selected_network.get('ssid')}",
+                     lambda: self.wps_scanner.scan_single_network(self.selected_network))
+
+    def _crack_time(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("Crack Time Estimator...")
+        self._log(f"CRACK TIME ESTIMATOR\n{'='*60}\nTarget: {self.selected_network.get('ssid')}\n")
+
+        def cb(vals):
+            pw = vals.get("Enter password:", ""); method = vals.get("Attack method:", "GPU (RTX 4090)")
+            self._log(f"Password: {'*' * len(pw)}\n")
+            def w():
+                r = self.crack_estimator.estimate_crack_time(pw, method)
+                self._log(r); self._status("Crack time estimated")
+            threading.Thread(target=w, daemon=True).start()
+
+        dlg = tk.Toplevel(self.root); dlg.title("Crack Time"); dlg.geometry("450x250")
+        dlg.configure(bg="#34495e"); dlg.transient(self.root); dlg.grab_set()
+        tk.Label(dlg, text="Enter password:", font=("Arial", 11), bg="#34495e", fg="#ecf0f1").pack(pady=15)
+        pw = tk.Entry(dlg, font=("Arial", 12), show="*", width=35); pw.pack(pady=8)
+        tk.Label(dlg, text="Method:", font=("Arial", 10), bg="#34495e", fg="#bdc3c7").pack(pady=(10, 0))
+        mv = tk.StringVar(value="GPU (RTX 4090)")
+        ttk.Combobox(dlg, textvariable=mv, values=["CPU (slow)", "GPU (RTX 4090)", "Cloud cluster", "Supercomputer"],
+                     state="readonly", width=25).pack(pady=5)
+        def submit():
+            dlg.destroy(); cb({"Enter password:": pw.get(), "Attack method:": mv.get()})
+        tk.Button(dlg, text="Estimate", command=submit, font=("Arial", 12), bg="#27ae60", fg="white").pack(pady=15)
+
+    def _dict_attack(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("Dictionary Attack...")
+        self._log(f"DICTIONARY ATTACK\n{'='*60}\nTarget: {self.selected_network.get('ssid')}\n")
+        dlg = tk.Toplevel(self.root); dlg.title("Dictionary Attack"); dlg.geometry("450x250")
+        dlg.configure(bg="#34495e"); dlg.transient(self.root); dlg.grab_set()
+        tk.Label(dlg, text="Enter password to test:", font=("Arial", 11), bg="#34495e", fg="#ecf0f1").pack(pady=15)
+        pw = tk.Entry(dlg, font=("Arial", 12), show="*", width=35); pw.pack(pady=8)
+        tk.Label(dlg, text="Dictionary:", font=("Arial", 10), bg="#34495e", fg="#bdc3c7").pack(pady=(10, 0))
+        dv = tk.StringVar(value="Common passwords")
+        ttk.Combobox(dlg, textvariable=dv, values=["Common passwords", "RockYou leak", "Extended dictionary", "Combined wordlists"],
+                     state="readonly", width=25).pack(pady=5)
+        def submit():
+            dlg.destroy(); self._log(f"Testing: {'*' * len(pw.get())}\n")
+            def w():
+                r = self.dictionary_attacker.simulate_attack(pw.get(), dv.get())
+                self._log(r); self._status("Dictionary attack complete")
+            threading.Thread(target=w, daemon=True).start()
+        tk.Button(dlg, text="Run", command=submit, font=("Arial", 12), bg="#e67e22", fg="white").pack(pady=15)
+
+    def _pwd_analysis(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("Password Analysis...")
+        self._log(f"DEEP PASSWORD ANALYSIS\n{'='*60}\nTarget: {self.selected_network.get('ssid')}\n")
+        dlg = tk.Toplevel(self.root); dlg.title("Password Analysis"); dlg.geometry("400x180")
+        dlg.configure(bg="#34495e"); dlg.transient(self.root); dlg.grab_set()
+        tk.Label(dlg, text="Enter password:", font=("Arial", 11), bg="#34495e", fg="#ecf0f1").pack(pady=20)
+        pw = tk.Entry(dlg, font=("Arial", 12), show="*", width=30); pw.pack(pady=10)
+        def submit():
+            dlg.destroy(); self._log(f"Password: {'*' * len(pw.get())}\n")
+            def w():
+                r = self.password_analyzer.analyze_password(pw.get())
+                self._log(r); self._status("Analysis complete")
+            threading.Thread(target=w, daemon=True).start()
+        tk.Button(dlg, text="Analyze", command=submit, font=("Arial", 12), bg="#27ae60", fg="white").pack(pady=20)
+
+    def _router_check(self):
+        if not self._need_sel(): return
+        self._run_bg("ROUTER CONFIG", self.router_checker.check_configuration)
+
+    def _device_scan(self):
+        if not self._need_sel(): return
+        self._run_bg("DEVICE SCAN", self.device_scanner.scan_devices)
+
+    # =====================================================================
+    # STEP 3: MY NETWORKS
+    # =====================================================================
+
+    def _manual_analysis(self):
+        self._clear(); self._status("Manual Analyzer...")
+        self._log("ANALYZE MY NETWORK\n" + "="*60 + "\n")
+        dlg = tk.Toplevel(self.root); dlg.title("Analyze My Network"); dlg.geometry("500x380")
+        dlg.configure(bg="#34495e"); dlg.transient(self.root); dlg.grab_set()
+        tk.Label(dlg, text="Analyze Any Network You Own", font=("Arial", 14, "bold"),
+                 bg="#34495e", fg="#ecf0f1").pack(pady=15)
+        fields = [("SSID:", ""), ("Password:", "*"), ("Encryption:", ""), ("Router Brand:", "")]
+        entries = {}
+        for label, show in fields:
+            tk.Label(dlg, text=label, font=("Arial", 11), bg="#34495e", fg="#bdc3c7").pack(pady=(10, 0))
+            e = tk.Entry(dlg, font=("Arial", 12), show=show, width=35); e.pack(pady=5); entries[label] = e
+        enc_var = tk.StringVar(value="WPA2-Personal")
+        ttk.Combobox(dlg, textvariable=enc_var, width=30,
+                     values=["WPA3-Personal", "WPA2-Personal", "WPA-Personal", "WEP", "Open"],
+                     state="readonly").pack(pady=5)
+        def submit():
+            ssid = entries["SSID:"].get().strip(); pw = entries["Password:"].get()
+            enc = enc_var.get(); brand = entries["Router Brand:"].get().strip()
+            dlg.destroy()
+            if not ssid: self._log("Enter a network name"); return
+            self._log(f"Analyzing: {ssid}\n")
+            def w():
+                r = self.manual_analyzer.analyze_network(ssid, pw, enc, brand)
+                self._log(r)
+                score = self.manual_analyzer.last_score
+                if score: self.analyzed_networks.append({'ssid': ssid, 'score': score, 'encryption': enc, 'brand': brand})
+                self._status("Manual analysis complete")
+            threading.Thread(target=w, daemon=True).start()
+        tk.Button(dlg, text="Analyze Network Security", command=submit,
+                  font=("Arial", 12, "bold"), bg="#e67e22", fg="white", padx=20, pady=8).pack(pady=15)
+
+    def _breach_check(self):
+        self._clear(); self._status("Breach check...")
+        self._log("BREACH DATABASE CHECK\n" + "="*60 + "\n")
+        dlg = tk.Toplevel(self.root); dlg.title("Breach Check"); dlg.geometry("500x250")
+        dlg.configure(bg="#34495e"); dlg.transient(self.root); dlg.grab_set()
+        tk.Label(dlg, text="Check Password Against Real Breach Database",
+                 font=("Arial", 14, "bold"), bg="#34495e", fg="#ecf0f1").pack(pady=15)
+        tk.Label(dlg, text="Enter password:", font=("Arial", 11), bg="#34495e", fg="#bdc3c7").pack(pady=(10, 0))
+        pw = tk.Entry(dlg, font=("Arial", 12), show="*", width=35); pw.pack(pady=5)
+        tk.Label(dlg, text="Uses HaveIBeenPwned API (k-anonymity - password NEVER sent)",
+                 font=("Arial", 9), bg="#34495e", fg="#95a5a6").pack(pady=10)
+        def submit():
+            dlg.destroy(); self._log(f"Checking: {'*' * len(pw.get())}\nQuerying HIBP API...")
+            def w():
+                count, info = self.hibp_checker.check_password(pw.get())
+                if count == -1: self._log(f"API unavailable: {info}")
+                elif count == 0: self._log(f"Not found in 800M+ breached passwords")
+                else: self._log(f"FOUND in real breaches! {info}\nCHANGE THIS PASSWORD!")
+                self._status("Breach check complete")
+            threading.Thread(target=w, daemon=True).start()
+        tk.Button(dlg, text="Check Real Breach Database", command=submit,
+                  font=("Arial", 12, "bold"), bg="#e74c3c", fg="white", padx=20, pady=8).pack(pady=15)
+
+    def _scorecard(self):
+        self._clear(); self._status("Scorecard...")
+        self._log("NETWORK SCORECARD\n" + "="*60 + "\n")
+        def w():
+            r = NetworkScorecard().generate_scorecard(self.analyzed_networks)
+            self._log(r); self._status("Scorecard complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    # =====================================================================
+    # STEP 4: ATTACKS & DEMOS
+    # =====================================================================
+
+    def _attack_surface(self):
+        if not self._need_sel(): return
+        self._run_bg("ATTACK SURFACE",
+                     lambda: self.attack_detector.scan_attack_surface(self.selected_network, self.scanned_networks))
+
+    def _standards(self):
+        if not self._need_sel(): return
+        self._run_bg("SECURITY STANDARDS",
+                     lambda: self.standards_checker.check_standards(self.selected_network))
+
+    def _demo_wps(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("WPS Demo...")
+        def w():
+            r = self.attack_demo.demo_wps_attack(self.selected_network, self._log)
+            self._log(r); self._status("WPS Demo complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _demo_dict(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("Dictionary Demo...")
+        def w():
+            r = self.attack_demo.demo_dictionary_attack(self.selected_network, self._log)
+            self._log(r); self._status("Dictionary Demo complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _demo_extract(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("Extraction Demo...")
+        def w():
+            r = self.attack_demo.demo_extract_passwords(self.selected_network, self._log)
+            self._log(r); self._status("Extraction Demo complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _demo_router(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("Router Demo...")
+        def w():
+            r = self.attack_demo.demo_router_takeover(self.selected_network, self._log)
+            self._log(r); self._status("Router Demo complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _demo_all(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("Running ALL Demos...")
+        def w():
+            r = self.attack_demo.demo_all_attacks(self.selected_network, self.scanned_networks, self._log)
+            self._log(r); self._status("All Demos complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    # =====================================================================
+    # STEP 5: REPORT
+    # =====================================================================
+
+    def _full_audit(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("Full audit...")
+        ssid = self.selected_network.get('ssid')
+        self._log(f"FULL SECURITY AUDIT: {ssid}\n{'='*60}\n")
+        def w():
+            try:
+                self._log(f"\nStep 1: Network Details\n"); self._log(self.wifi_scanner.format_single_network(self.selected_network))
+                self._log(f"\nStep 2: Saved Password Check\n"); self._log(self.password_recovery.recover_passwords(self.selected_network))
+                self._log(f"\nStep 3: WPS Vulnerability\n"); self._log(self.wps_scanner.scan_single_network(self.selected_network))
+                self._log(f"\nStep 4: Router Config\n"); self._log(self.router_checker.check_configuration())
+                self._log(f"\nStep 5: Devices\n"); self._log(self.device_scanner.scan_devices())
+                self._log(f"\nStep 6: Attack Surface\n"); self._log(self.attack_detector.scan_attack_surface(self.selected_network, self.scanned_networks))
+                self._log(f"\nStep 7: Security Standards\n"); self._log(self.standards_checker.check_standards(self.selected_network))
+                self._log(f"\n{'='*60}\nFull audit complete for: {ssid}")
+                self._log("NEXT: Click 'Remediation Report' for professional recommendations")
+                self._status("Full audit complete")
+            except Exception as e:
+                self._log(f"Error: {str(e)}"); self._status("Audit failed")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _remediation_report(self):
+        if not self._need_sel(): return
+        self._run_bg("REMEDIATION REPORT",
+                     lambda: self.remediation_reporter.generate_report(self.selected_network, self.scanned_networks))
+
+    def _show_remediation(self):
+        self._run_bg("REMEDIATION GUIDE", self.remediation_engine.get_remediation_guide)
+
+    def _export_report(self):
+        self._clear(); self._status("Exporting report...")
+        fp = filedialog.asksaveasfilename(defaultextension=".html",
+                                          filetypes=[("HTML", "*.html"), ("JSON", "*.json"), ("Text", "*.txt")])
+        if fp:
+            self.report_generator.generate_report(fp)
+            self._log(f"Report saved: {fp}"); self._status("Report exported")
+        else:
+            self._status("Export cancelled")

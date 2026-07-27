@@ -4,9 +4,8 @@ echo ================================================
 echo    Network Security Auditor & Remediation Tool
 echo ================================================
 echo.
-echo Starting application...
-echo.
-python "%~dp0src\network_security_auditor.py"
+cd /d "%~dp0"
+python src\main.py
 if %errorlevel% neq 0 (
     echo.
     echo Error: Python not found or script failed.
