@@ -8,10 +8,10 @@ import queue
 import threading
 
 from scanner import WiFiSecurityScanner, NetworkDeviceScanner
-from password_tools import (PasswordStrengthAnalyzer, PasswordCrackEstimator,
-                            DictionaryAttackSimulator, PasswordBreachChecker)
-from recovery import PasswordRecoveryTool, WPSVulnerabilityScanner, ActivePasswordRecovery
-from attacks import AdvancedAttackDetector, AttackDemo
+from password_tools import (CredentialStrengthAnalyzer, SecurityStrengthEstimator,
+                            CredentialValidationSimulator, ExposureDatabaseChecker)
+from recovery import CredentialAuditTool, WPSConfigurationChecker, ActiveCredentialValidator
+from attacks import SecurityAssessmentEngine, SecurityDemo
 from standards import (SecurityStandardsChecker, RemediationReportGenerator,
                        ManualNetworkAnalyzer, NetworkScorecard, RouterConfigurationChecker)
 from reports import SecurityReportGenerator, RemediationEngine
@@ -45,20 +45,20 @@ class NetworkSecurityAuditor:
         self.wordlist_manager = WordlistManager(wordlist_dir)
         self.task_control = TaskControl()
         self.wifi_scanner = WiFiSecurityScanner()
-        self.password_analyzer = PasswordStrengthAnalyzer()
-        self.password_recovery = PasswordRecoveryTool()
-        self.wps_scanner = WPSVulnerabilityScanner()
-        self.crack_estimator = PasswordCrackEstimator()
-        self.dictionary_attacker = DictionaryAttackSimulator(self.wordlist_manager)
+        self.credential_analyzer = CredentialStrengthAnalyzer()
+        self.credential_audit = CredentialAuditTool()
+        self.wps_checker = WPSConfigurationChecker()
+        self.strength_estimator = SecurityStrengthEstimator()
+        self.credential_validator = CredentialValidationSimulator(self.wordlist_manager)
         self.manual_analyzer = ManualNetworkAnalyzer()
-        self.breach_checker = PasswordBreachChecker()
+        self.exposure_checker = ExposureDatabaseChecker()
         self.hibp_checker = HIBPChecker()
-        self.active_recovery = ActivePasswordRecovery(self.wordlist_manager, self.task_control, self.config)
+        self.active_validator = ActiveCredentialValidator(self.wordlist_manager, self.task_control, self.config)
         self.router_checker = RouterConfigurationChecker()
         self.device_scanner = NetworkDeviceScanner()
-        self.attack_detector = AdvancedAttackDetector()
+        self.security_engine = SecurityAssessmentEngine()
         self.standards_checker = SecurityStandardsChecker()
-        self.attack_demo = AttackDemo(self.wordlist_manager, self.task_control, self.config)
+        self.security_demo = SecurityDemo(self.wordlist_manager, self.task_control, self.config)
         self.remediation_reporter = RemediationReportGenerator()
         self.report_generator = SecurityReportGenerator()
         self.remediation_engine = RemediationEngine()
@@ -111,30 +111,41 @@ class NetworkSecurityAuditor:
         _b("Scan WiFi Networks", self._scan_wifi, "#3498db", True)
         _b("Select Network", self._select_network, "#2ecc71")
         _s("STEP 2: ANALYZE", "#e67e22")
-        _b("AUTO-CRACK Password", self._auto_crack, "#e74c3c", True)
+        _b("Auto-Validate Credentials", self._auto_validate, "#e74c3c", True)
         _b("Manage Wordlists", self._manage_wordlists, "#e67e22")
-        _b("Saved Password Check", self._check_saved)
-        _b("WPS Vulnerability", self._check_wps)
-        _b("Crack Time Estimate", self._crack_time)
-        _b("Dictionary Attack Test", self._dict_attack)
-        _b("Deep Password Analysis", self._pwd_analysis)
+        _b("Saved Credential Check", self._check_saved)
+        _b("WPS Configuration", self._check_wps)
+        _b("Compromise Time Estimate", self._crack_time)
+        _b("Credential Strength Test", self._dict_attack)
+        _b("Deep Credential Analysis", self._pwd_analysis)
         _b("Router Config", self._router_check)
         _b("Connected Devices", self._device_scan)
         _s("STEP 3: MY NETWORKS", "#9b59b6")
         _b("Analyze My Network", self._manual_analysis, "#8e44ad")
-        _b("Breach Database Check", self._breach_check, "#8e44ad")
+        _b("Exposure Database Check", self._exposure_check, "#8e44ad")
         _b("All Networks Scorecard", self._scorecard, "#8e44ad")
-        _s("STEP 4: ATTACKS", "#c0392b")
-        _b("Attack Surface Scan", self._attack_surface, "#c0392b")
+        _s("STEP 4: SECURITY ASSESSMENTS", "#c0392b")
+        _b("Security Posture Scan", self._security_posture, "#c0392b")
         _b("Security Standards", self._standards, "#c0392b")
-        _s("LIVE ATTACK DEMOS", "#e74c3c")
-        _b("Demo: WPS PIN Crack", self._demo_wps, "#e74c3c", True)
-        _b("Demo: Dictionary Attack", self._demo_dict, "#e74c3c")
-        _b("Demo: Extract Saved Pwd", self._demo_extract, "#e74c3c")
-        _b("Demo: Router Takeover", self._demo_router, "#e74c3c")
+        _s("LIVE SECURITY DEMOS", "#e74c3c")
+        _b("Demo: WPS Config Test", self._demo_wps, "#e74c3c", True)
+        _b("Demo: Credential Validation", self._demo_dict, "#e74c3c")
+        _b("Demo: Credential Audit", self._demo_extract, "#e74c3c")
+        _b("Demo: Router Config Check", self._demo_router, "#e74c3c")
+        _b("Demo: Disconnect & Handshake", self._demo_deauth, "#e74c3c")
         _b("RUN ALL DEMOS", self._demo_all, "#c0392b", True)
         _b("One-Click Demo Mode", self._demo_mode, "#e74c3c", True)
         _b("Risk Score Dashboard", self._show_risk_score, "#f39c12")
+        _s("ADVANCED ASSESSMENT VECTORS", "#8e44ad")
+        _b("PMKID Assessment (Clientless)", self._demo_pmkid, "#8e44ad")
+        _b("Evil Twin / Rogue AP", self._demo_evil_twin, "#8e44ad")
+        _b("KRACK Assessment (CVE-2017)", self._demo_krack, "#8e44ad")
+        _b("FragAttack Assessment (CVE-2020)", self._demo_fragattacks, "#8e44ad")
+        _b("PMF (802.11w) Detection", self._demo_pmf, "#8e44ad")
+        _b("WPA3 Dragonblood", self._demo_dragonblood, "#8e44ad")
+        _b("Beacon Density / Confusion", self._demo_beacon_flood, "#8e44ad")
+        _b("Hidden SSID Exposure", self._demo_hidden_ssid, "#8e44ad")
+        _b("DNS Security Analysis", self._demo_dns_security, "#8e44ad")
         _s("STEP 5: REPORT", "#27ae60")
         _b("Full Security Audit", self._full_audit, "#27ae60", True)
         _b("Remediation Report", self._remediation_report, "#e67e22", True)
@@ -348,17 +359,28 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
     # STEP 2: ANALYZE
     # =====================================================================
 
-    def _auto_crack(self):
+    def _auto_validate(self):
         if not self._need_sel(): return
         self._clear(); self._status("Auto-cracking...")
         ssid = self.selected_network.get('ssid')
         self._log(f"AUTO-CRACK: {ssid}\n{'='*60}\n")
         self._log(f"Wordlist: {self.wordlist_manager.count()} passwords loaded\n")
+        self._start_progress(4, "Auto-cracking password...")
         def w():
-            self.active_recovery.crack_password(self.selected_network, self._log)
-            self.session_logger.log('AUTO_CRACK', 'Full auto-crack attempt', ssid, True,
-                                    {'wordlist_size': self.wordlist_manager.count()})
-            self._status("Auto-crack complete")
+            try:
+                if not self.task_control.is_cancelled():
+                    self._update_progress(25, "Checking saved profiles...")
+                    self.active_validator.validate_credentials(self.selected_network, self._log)
+                if self.task_control.is_cancelled():
+                    self._log("\n[ CANCELLED by user ]")
+                else:
+                    self.session_logger.log('AUTO_VALIDATE', 'Full auto-crack attempt', ssid, True,
+                                            {'wordlist_size': self.wordlist_manager.count()})
+            except Exception as e:
+                self._log(f"Error: {str(e)}")
+            finally:
+                self._stop_progress()
+                self._status("Auto-crack complete")
         threading.Thread(target=w, daemon=True).start()
 
     def _manage_wordlists(self):
@@ -428,12 +450,12 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
     def _check_saved(self):
         if not self._need_sel(): return
         self._run_bg(f"SAVED PASSWORD CHECK: {self.selected_network.get('ssid')}",
-                     lambda: self.password_recovery.recover_passwords(self.selected_network))
+                     lambda: self.credential_audit.audit_credentials(self.selected_network))
 
     def _check_wps(self):
         if not self._need_sel(): return
         self._run_bg(f"WPS CHECK: {self.selected_network.get('ssid')}",
-                     lambda: self.wps_scanner.scan_single_network(self.selected_network))
+                     lambda: self.wps_checker.scan_single_network(self.selected_network))
 
     def _crack_time(self):
         if not self._need_sel(): return
@@ -444,7 +466,7 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
             pw = vals.get("Enter password:", ""); method = vals.get("Attack method:", "GPU (RTX 4090)")
             self._log(f"Password: {'*' * len(pw)}\n")
             def w():
-                r = self.crack_estimator.estimate_crack_time(pw, method)
+                r = self.strength_estimator.estimate_compromise_time(pw, method)
                 self._log(r); self._status("Crack time estimated")
             threading.Thread(target=w, daemon=True).start()
 
@@ -475,7 +497,7 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
         def submit():
             dlg.destroy(); self._log(f"Testing: {'*' * len(pw.get())}\n")
             def w():
-                r = self.dictionary_attacker.simulate_attack(pw.get(), dv.get())
+                r = self.credential_validator.run_validation(pw.get(), dv.get())
                 self._log(r); self._status("Dictionary attack complete")
             threading.Thread(target=w, daemon=True).start()
         tk.Button(dlg, text="Run", command=submit, font=("Arial", 12), bg="#e67e22", fg="white").pack(pady=15)
@@ -491,7 +513,7 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
         def submit():
             dlg.destroy(); self._log(f"Password: {'*' * len(pw.get())}\n")
             def w():
-                r = self.password_analyzer.analyze_password(pw.get())
+                r = self.credential_analyzer.analyze_credential(pw.get())
                 self._log(r); self._status("Analysis complete")
             threading.Thread(target=w, daemon=True).start()
         tk.Button(dlg, text="Analyze", command=submit, font=("Arial", 12), bg="#27ae60", fg="white").pack(pady=20)
@@ -541,16 +563,16 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
         tk.Button(dlg, text="Analyze Network Security", command=submit,
                   font=("Arial", 12, "bold"), bg="#e67e22", fg="white", padx=20, pady=8).pack(pady=15)
 
-    def _breach_check(self):
-        self._clear(); self._status("Breach check...")
-        self._log("BREACH DATABASE CHECK\n" + "="*60 + "\n")
-        dlg = tk.Toplevel(self.root); dlg.title("Breach Check"); dlg.geometry("500x250")
+    def _exposure_check(self):
+        self._clear(); self._status("Exposure check...")
+        self._log("EXPOSURE DATABASE CHECK\n" + "="*60 + "\n")
+        dlg = tk.Toplevel(self.root); dlg.title("Exposure Check"); dlg.geometry("500x250")
         dlg.configure(bg="#34495e"); dlg.transient(self.root); dlg.grab_set()
-        tk.Label(dlg, text="Check Password Against Real Breach Database",
+        tk.Label(dlg, text="Check Credential Against Exposure Database",
                  font=("Arial", 14, "bold"), bg="#34495e", fg="#ecf0f1").pack(pady=15)
         tk.Label(dlg, text="Enter password:", font=("Arial", 11), bg="#34495e", fg="#bdc3c7").pack(pady=(10, 0))
         pw = tk.Entry(dlg, font=("Arial", 12), show="*", width=35); pw.pack(pady=5)
-        tk.Label(dlg, text="Uses HaveIBeenPwned API (k-anonymity - password NEVER sent)",
+        tk.Label(dlg, text="Uses HaveIBeenPwned API (k-anonymity - credential NEVER sent)",
                  font=("Arial", 9), bg="#34495e", fg="#95a5a6").pack(pady=10)
         def submit():
             pwd = pw.get()
@@ -559,11 +581,11 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
                 count, info = self.hibp_checker.check_password(pwd)
                 self.session_logger.log_breach_check(pwd, count)
                 if count == -1: self._log(f"API unavailable: {info}")
-                elif count == 0: self._log(f"Not found in 800M+ breached passwords")
-                else: self._log(f"FOUND in real breaches! {info}\nCHANGE THIS PASSWORD!")
-                self._status("Breach check complete")
+                elif count == 0: self._log(f"Not found in 800M+ exposed credentials")
+                else: self._log(f"FOUND in exposure databases! {info}\nCHANGE THIS CREDENTIAL!")
+                self._status("Exposure check complete")
             threading.Thread(target=w, daemon=True).start()
-        tk.Button(dlg, text="Check Real Breach Database", command=submit,
+        tk.Button(dlg, text="Check Exposure Database", command=submit,
                   font=("Arial", 12, "bold"), bg="#e74c3c", fg="white", padx=20, pady=8).pack(pady=15)
 
     def _scorecard(self):
@@ -578,10 +600,10 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
     # STEP 4: ATTACKS & DEMOS
     # =====================================================================
 
-    def _attack_surface(self):
+    def _security_posture(self):
         if not self._need_sel(): return
         self._run_bg("ATTACK SURFACE",
-                     lambda: self.attack_detector.scan_attack_surface(self.selected_network, self.scanned_networks))
+                     lambda: self.security_engine.assess_security_posture(self.selected_network, self.scanned_networks))
 
     def _standards(self):
         if not self._need_sel(): return
@@ -595,10 +617,10 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
         self._start_progress(4, "WPS Attack Demo")
         def w():
             self._update_progress(25, "Scanning for WPS...")
-            r = self.attack_demo.demo_wps_attack(self.selected_network, self._log)
+            r = self.security_demo.demo_wps_config_test(self.selected_network, self._log)
             self._update_progress(100, "Complete")
-            success = 'ATTACK SUCCEEDED' in r
-            self.session_logger.log('ATTACK_DEMO', 'WPS PIN Attack', ssid, success,
+            success = 'EXPOSURE CONFIRMED' in r or 'VULNERABILITY CONFIRMED' in r
+            self.session_logger.log('SECURITY_DEMO', 'WPS PIN Attack', ssid, success,
                                     {'method': 'netsh wps=yes'})
             self._log(r); self._stop_progress(); self._status("WPS Demo complete")
         threading.Thread(target=w, daemon=True).start()
@@ -610,14 +632,14 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
         max_attempts = self.config.get('demo_max_attempts', 300)
         self._start_progress(max_attempts, f"Dictionary Attack (max {max_attempts})")
         def w():
-            r = self.attack_demo.demo_dictionary_attack(self.selected_network, self._log)
+            r = self.security_demo.demo_credential_validation(self.selected_network, self._log)
             self._update_progress(100, "Complete")
-            success = 'ATTACK SUCCEEDED' in r
+            success = 'EXPOSURE CONFIRMED' in r or 'VULNERABILITY CONFIRMED' in r
             pw = None
             if success:
                 import re; m = re.search(r"YOUR PASSWORD: '([^']+)'", r)
                 if m: pw = m.group(1)
-            self.session_logger.log('ATTACK_DEMO', 'Dictionary Attack', ssid, success,
+            self.session_logger.log('SECURITY_DEMO', 'Dictionary Attack', ssid, success,
                                     {'wordlist_size': self.wordlist_manager.count(),
                                      'found_password': self._redact(pw) if pw else None})
             self._log(r); self._stop_progress(); self._status("Dictionary Demo complete")
@@ -630,10 +652,10 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
         self._start_progress(3, "Extracting saved passwords...")
         def w():
             self._update_progress(33, "Listing profiles...")
-            r = self.attack_demo.demo_extract_passwords(self.selected_network, self._log)
+            r = self.security_demo.demo_credential_audit(self.selected_network, self._log)
             self._update_progress(100, "Complete")
-            success = 'ATTACK SUCCEEDED' in r
-            self.session_logger.log('ATTACK_DEMO', 'Password Extraction', ssid, success,
+            success = 'EXPOSURE CONFIRMED' in r or 'VULNERABILITY CONFIRMED' in r
+            self.session_logger.log('SECURITY_DEMO', 'Password Extraction', ssid, success,
                                     {'method': 'netsh key=clear'})
             self._log(r); self._stop_progress(); self._status("Extraction Demo complete")
         threading.Thread(target=w, daemon=True).start()
@@ -644,28 +666,178 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
         ssid = self.selected_network.get('ssid')
         self._start_progress(7, "Router Takeover Demo")
         def w():
-            r = self.attack_demo.demo_router_takeover(self.selected_network, self._log)
+            r = self.security_demo.demo_router_config_check(self.selected_network, self._log)
             self._update_progress(100, "Complete")
-            success = 'ATTACK SUCCEEDED' in r
+            success = 'EXPOSURE CONFIRMED' in r or 'VULNERABILITY CONFIRMED' in r
             pw = None
             if success:
                 import re; m = re.search(r'Credentials: ([^\s]+) / ([^\s]+)', r)
                 if m: pw = self._redact(f"{m.group(1)}/{m.group(2)}")
-            self.session_logger.log('ATTACK_DEMO', 'Router Takeover', ssid, success,
+            self.session_logger.log('SECURITY_DEMO', 'Router Takeover', ssid, success,
                                     {'found_credentials': pw})
             self._log(r); self._stop_progress(); self._status("Router Demo complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _demo_deauth(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("Deauth Demo...")
+        ssid = self.selected_network.get('ssid')
+        self._start_progress(5, "Deauth & Handshake Capture Demo")
+        def w():
+            self._update_progress(20, "Checking PMF protection...")
+            r = self.security_demo.demo_disconnect_handshake(self.selected_network, self._log)
+            self._update_progress(100, "Complete")
+            success = 'EXPOSURE CONFIRMED' in r or 'VULNERABILITY CONFIRMED' in r
+            self.session_logger.log('SECURITY_DEMO', 'Deauth & Handshake', ssid, success,
+                                    {'method': 'PMF detection + forced disconnect'})
+            self._log(r); self._stop_progress(); self._status("Deauth Demo complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _demo_pmkid(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("PMKID Demo...")
+        ssid = self.selected_network.get('ssid')
+        self._start_progress(3, "PMKID Attack Demo")
+        def w():
+            self._update_progress(33, "Checking PMKID vulnerability...")
+            r = self.security_demo.demo_pmkid_assessment(self.selected_network, self._log)
+            self._update_progress(100, "Complete")
+            success = 'EXPOSURE CONFIRMED' in r or 'VULNERABILITY CONFIRMED' in r
+            self.session_logger.log('SECURITY_DEMO', 'PMKID Attack', ssid, success,
+                                    {'method': 'netsh trace + PMKID detection'})
+            self._log(r); self._stop_progress(); self._status("PMKID Demo complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _demo_evil_twin(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("Evil Twin Demo...")
+        ssid = self.selected_network.get('ssid')
+        self._start_progress(4, "Evil Twin / Rogue AP Demo")
+        def w():
+            self._update_progress(25, "Fingerprinting target...")
+            r = self.security_demo.demo_evil_twin(self.selected_network, self._log)
+            self._update_progress(100, "Complete")
+            success = 'EXPOSURE CONFIRMED' in r or 'VULNERABILITY CONFIRMED' in r
+            self.session_logger.log('SECURITY_DEMO', 'Evil Twin / Rogue AP', ssid, success,
+                                    {'method': 'SSID scan + hosted network demo'})
+            self._log(r); self._stop_progress(); self._status("Evil Twin Demo complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _demo_krack(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("KRACK Demo...")
+        ssid = self.selected_network.get('ssid')
+        self._start_progress(3, "KRACK Attack Demo")
+        def w():
+            self._update_progress(33, "Analyzing encryption...")
+            r = self.security_demo.demo_krack_assessment(self.selected_network, self._log)
+            self._update_progress(100, "Complete")
+            success = 'EXPOSURE CONFIRMED' in r or 'VULNERABILITY CONFIRMED' in r
+            self.session_logger.log('SECURITY_DEMO', 'KRACK Attack', ssid, success,
+                                    {'method': 'CVE check + patch detection'})
+            self._log(r); self._stop_progress(); self._status("KRACK Demo complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _demo_fragattacks(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("FragAttacks Demo...")
+        ssid = self.selected_network.get('ssid')
+        self._start_progress(3, "FragAttacks Demo")
+        def w():
+            self._update_progress(33, "Checking WiFi driver...")
+            r = self.security_demo.demo_fragattack_assessment(self.selected_network, self._log)
+            self._update_progress(100, "Complete")
+            success = 'EXPOSURE CONFIRMED' in r or 'VULNERABILITY CONFIRMED' in r
+            self.session_logger.log('SECURITY_DEMO', 'FragAttacks', ssid, success,
+                                    {'method': 'Driver version + update check'})
+            self._log(r); self._stop_progress(); self._status("FragAttacks Demo complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _demo_pmf(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("PMF Detection...")
+        ssid = self.selected_network.get('ssid')
+        self._start_progress(3, "PMF (802.11w) Detection")
+        def w():
+            self._update_progress(33, "Scanning for PMF...")
+            r = self.security_demo.demo_pmf_detection(self.selected_network, self._log)
+            self._update_progress(100, "Complete")
+            success = 'EXPOSURE CONFIRMED' in r or 'VULNERABILITY CONFIRMED' in r
+            self.session_logger.log('SECURITY_DEMO', 'PMF Detection', ssid, success,
+                                    {'method': 'netsh BSSID + interface scan'})
+            self._log(r); self._stop_progress(); self._status("PMF Detection complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _demo_dragonblood(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("Dragonblood Demo...")
+        ssid = self.selected_network.get('ssid')
+        self._start_progress(3, "WPA3 Dragonblood Demo")
+        def w():
+            self._update_progress(33, "Checking WPA3 config...")
+            r = self.security_demo.demo_dragonblood(self.selected_network, self._log)
+            self._update_progress(100, "Complete")
+            success = 'EXPOSURE CONFIRMED' in r or 'VULNERABILITY CONFIRMED' in r
+            self.session_logger.log('SECURITY_DEMO', 'WPA3 Dragonblood', ssid, success,
+                                    {'method': 'WPA3 transition mode + SAE check'})
+            self._log(r); self._stop_progress(); self._status("Dragonblood Demo complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _demo_beacon_flood(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("Beacon Flood Demo...")
+        ssid = self.selected_network.get('ssid')
+        self._start_progress(3, "Beacon Flood / SSID Confusion Demo")
+        def w():
+            self._update_progress(33, "Counting beacons...")
+            r = self.security_demo.demo_beacon_density_check(self.selected_network, self._log)
+            self._update_progress(100, "Complete")
+            success = 'EXPOSURE CONFIRMED' in r or 'VULNERABILITY CONFIRMED' in r
+            self.session_logger.log('SECURITY_DEMO', 'Beacon Flood', ssid, success,
+                                    {'method': 'Beacon count + SSID similarity'})
+            self._log(r); self._stop_progress(); self._status("Beacon Flood Demo complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _demo_hidden_ssid(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("Hidden SSID Demo...")
+        ssid = self.selected_network.get('ssid')
+        self._start_progress(3, "Hidden SSID Exposure Demo")
+        def w():
+            self._update_progress(33, "Scanning for hidden networks...")
+            r = self.security_demo.demo_hidden_ssid(self.selected_network, self._log)
+            self._update_progress(100, "Complete")
+            success = 'EXPOSURE CONFIRMED' in r or 'VULNERABILITY CONFIRMED' in r
+            self.session_logger.log('SECURITY_DEMO', 'Hidden SSID', ssid, success,
+                                    {'method': 'BSSID scan + probe request analysis'})
+            self._log(r); self._stop_progress(); self._status("Hidden SSID Demo complete")
+        threading.Thread(target=w, daemon=True).start()
+
+    def _demo_dns_security(self):
+        if not self._need_sel(): return
+        self._clear(); self._status("DNS Security Demo...")
+        ssid = self.selected_network.get('ssid')
+        self._start_progress(4, "DNS Security Analysis Demo")
+        def w():
+            self._update_progress(25, "Identifying DNS servers...")
+            r = self.security_demo.demo_dns_security(self.selected_network, self._log)
+            self._update_progress(100, "Complete")
+            success = 'EXPOSURE CONFIRMED' in r or 'VULNERABILITY CONFIRMED' in r
+            self.session_logger.log('SECURITY_DEMO', 'DNS Security', ssid, success,
+                                    {'method': 'nslookup + DNS leak test'})
+            self._log(r); self._stop_progress(); self._status("DNS Security Demo complete")
         threading.Thread(target=w, daemon=True).start()
 
     def _demo_all(self):
         if not self._need_sel(): return
         self._clear(); self._status("Running ALL Demos...")
         ssid = self.selected_network.get('ssid')
-        self._start_progress(4, "Running all attack demos")
+        self._start_progress(14, "Running all 14 attack demos")
         def w():
-            r = self.attack_demo.demo_all_attacks(self.selected_network, self.scanned_networks, self._log)
+            r = self.security_demo.demo_all_assessments(self.selected_network, self.scanned_networks, self._log)
             self._log(r)
             self._update_progress(100, "All demos complete")
-            findings = [e for e in self.session_logger.get_events() if e['event_type'] == 'ATTACK_DEMO']
+            findings = [e for e in self.session_logger.get_events() if e['event_type'] == 'SECURITY_DEMO']
             successful = [f for f in findings if f['success']]
             self._log(f"\nSESSION SUMMARY:")
             self._log(f"  Total attacks: {len(findings)}")
@@ -707,7 +879,7 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
 
                 # Step 3: Run all demos
                 self._log(f"\nRunning all attack demos on: {ssid}")
-                r = self.attack_demo.demo_all_attacks(self.selected_network, self.scanned_networks, self._log)
+                r = self.security_demo.demo_all_assessments(self.selected_network, self.scanned_networks, self._log)
                 self._log(r)
 
                 # Step 4: Risk score
@@ -724,7 +896,7 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
         if not self.selected_network: return
         attack_results = {}
         for e in self.session_logger.get_events():
-            if e['event_type'] == 'ATTACK_DEMO':
+            if e['event_type'] == 'SECURITY_DEMO':
                 attack_results[e['action']] = e['success']
         result = calculate_risk_score(self.selected_network, None, attack_results)
         self._log(f"\n{'='*50}")
@@ -798,11 +970,11 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
         def w():
             try:
                 self._log(f"\nStep 1: Network Details\n"); self._log(self.wifi_scanner.format_single_network(self.selected_network))
-                self._log(f"\nStep 2: Saved Password Check\n"); self._log(self.password_recovery.recover_passwords(self.selected_network))
-                self._log(f"\nStep 3: WPS Vulnerability\n"); self._log(self.wps_scanner.scan_single_network(self.selected_network))
+                self._log(f"\nStep 2: Saved Password Check\n"); self._log(self.credential_audit.audit_credentials(self.selected_network))
+                self._log(f"\nStep 3: WPS Vulnerability\n"); self._log(self.wps_checker.scan_single_network(self.selected_network))
                 self._log(f"\nStep 4: Router Config\n"); self._log(self.router_checker.check_configuration())
                 self._log(f"\nStep 5: Devices\n"); self._log(self.device_scanner.scan_devices())
-                self._log(f"\nStep 6: Attack Surface\n"); self._log(self.attack_detector.scan_attack_surface(self.selected_network, self.scanned_networks))
+                self._log(f"\nStep 6: Attack Surface\n"); self._log(self.security_engine.assess_security_posture(self.selected_network, self.scanned_networks))
                 self._log(f"\nStep 7: Security Standards\n"); self._log(self.standards_checker.check_standards(self.selected_network))
                 self._log(f"\n{'='*60}\nFull audit complete for: {ssid}")
                 self._log("NEXT: Click 'Final Report' for comprehensive results")

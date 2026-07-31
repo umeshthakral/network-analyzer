@@ -1,11 +1,11 @@
-"""Password strength analysis, crack time estimation, dictionary attack, breach checking."""
+"""Credential strength analysis, compromise time estimation, dictionary validation, exposure checking."""
 
 import re
 import math
 
 
-class PasswordStrengthAnalyzer:
-    def analyze_password(self, pw):
+class CredentialStrengthAnalyzer:
+    def analyze_credential(self, pw):
         out = []
         charset = sum([26 if any(c.islower() for c in pw) else 0,
                        26 if any(c.isupper() for c in pw) else 0,
@@ -36,8 +36,8 @@ class PasswordStrengthAnalyzer:
         return '\n'.join(out)
 
 
-class PasswordCrackEstimator:
-    def estimate_crack_time(self, password, method):
+class SecurityStrengthEstimator:
+    def estimate_compromise_time(self, password, method):
         charset = 0
         if any(c.islower() for c in password): charset += 26
         if any(c.isupper() for c in password): charset += 26
@@ -55,12 +55,12 @@ class PasswordCrackEstimator:
 
         out = [f"Entropy: {entropy:.1f} bits", f"Character set: {charset:,}",
                f"Combinations: {combinations:,}", f"Speed ({method}): {speed:,} guesses/sec\n",
-               f"Crack time: {self._fmt(seconds)}"]
-        if seconds < 60: out.append("\nINSTANTLY crackable!")
-        elif seconds < 3600: out.append("\nCracked in under an hour!")
-        elif seconds < 86400: out.append("\nCracked within a day!")
-        elif seconds < 86400*30: out.append("\nCracked within a month!")
-        elif seconds < 86400*365: out.append("\nCould be cracked within a year")
+               f"Estimated compromise time: {self._fmt(seconds)}"]
+        if seconds < 60: out.append("\nCompromised instantly!")
+        elif seconds < 3600: out.append("\nCompromised in under an hour!")
+        elif seconds < 86400: out.append("\nCompromised within a day!")
+        elif seconds < 86400*30: out.append("\nCompromised within a month!")
+        elif seconds < 86400*365: out.append("\nCould be compromised within a year")
         elif seconds < 86400*365*10: out.append("\nWould take years")
         else: out.append(f"\nWould take {seconds/(86400*365):,.0f} years")
         return '\n'.join(out)
@@ -74,11 +74,11 @@ class PasswordCrackEstimator:
         return f"{s/(86400*365):,.0f} years"
 
 
-class DictionaryAttackSimulator:
+class CredentialValidationSimulator:
     def __init__(self, wordlist_manager=None):
         self.wordlist_manager = wordlist_manager
 
-    def simulate_attack(self, target, dict_type):
+    def run_validation(self, target, dict_type):
         if self.wordlist_manager:
             wordlist = self.wordlist_manager.get_passwords()
         else:
@@ -92,31 +92,31 @@ class DictionaryAttackSimulator:
         found = False
         for i, word in enumerate(wordlist):
             if target == word or target_lower == word:
-                out.append(f"\nFOUND at position #{i+1:,}! - Cracked INSTANTLY")
-                out.append(f"This password is in real attack wordlists")
+                out.append(f"\nFOUND at position #{i+1:,}! - Validated instantly")
+                out.append(f"This credential is in public security wordlists")
                 found = True; break
         if not found:
             for word in wordlist:
                 if len(word) > 3 and (word in target_lower or target_lower in word):
-                    out.append(f"\nPARTIAL match: '{word}' - Attackers try variations")
+                    out.append(f"\nPARTIAL match: '{word}' - Common pattern variation")
                     found = True; break
         if not found:
-            out.append(f"\nNot found in {len(wordlist):,} passwords")
+            out.append(f"\nNot found in {len(wordlist):,} entries")
 
-        out.append(f"\nVulnerability checks:")
+        out.append(f"\nStrength checks:")
         if target.isdigit(): out.append(f"  Numbers only")
         if target.isalpha(): out.append(f"  Letters only")
         if target.islower(): out.append(f"  All lowercase")
         if len(target) < 8: out.append(f"  Too short ({len(target)} chars)")
         if re.search(r'(19|20)\d{2}', target): out.append(f"  Contains year")
         if re.search(r'(.)\1{2,}', target): out.append(f"  Repeated characters")
-        out.append(f"\nUse random 12+ char password with mixed types")
+        out.append(f"\nUse random 12+ char credential with mixed types")
         return '\n'.join(out)
 
 
-class PasswordBreachChecker:
+class ExposureDatabaseChecker:
     def __init__(self):
-        self.breached = {
+        self.exposed = {
             "123456": "RockYou (32M)", "password": "RockYou, Adobe",
             "12345678": "RockYou, Yahoo", "qwerty": "RockYou, Adobe",
             "123456789": "RockYou", "12345": "RockYou", "1234": "RockYou",
@@ -129,18 +129,18 @@ class PasswordBreachChecker:
             "batman": "RockYou",
         }
 
-    def check_breach(self, password, ssid=""):
+    def check_exposure(self, password, ssid=""):
         out = []
         pw_lower = password.lower()
-        if pw_lower in self.breached:
-            out.append(f"FOUND in breach databases! - {self.breached[pw_lower]}")
-            out.append("CHANGE THIS PASSWORD IMMEDIATELY")
+        if pw_lower in self.exposed:
+            out.append(f"FOUND in exposure databases! - {self.exposed[pw_lower]}")
+            out.append("CHANGE THIS CREDENTIAL IMMEDIATELY")
         else:
-            similar = [b for b in self.breached if b in pw_lower or pw_lower in b]
+            similar = [b for b in self.exposed if b in pw_lower or pw_lower in b]
             if similar:
-                out.append(f"SIMILAR passwords found in breaches:")
-                for s in similar[:5]: out.append(f"  '{s}' - {self.breached[s]}")
+                out.append(f"SIMILAR credentials found in exposure databases:")
+                for s in similar[:5]: out.append(f"  '{s}' - {self.exposed[s]}")
             else:
-                out.append("Not found in known breach databases")
-        out.append(f"\nUse unique passwords + password manager")
+                out.append("Not found in known exposure databases")
+        out.append(f"\nUse unique credentials + credential manager")
         return '\n'.join(out)
