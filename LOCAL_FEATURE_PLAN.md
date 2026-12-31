@@ -70,9 +70,12 @@ feature parity with Decepticon or proof that a target is secure.
     select a local file, or explicitly download at most 5,000 common candidates
     from a fixed HTTPS source. Check candidates only against an authorized
     WPA2-Personal PMKID. Legacy live attempts remain disabled.
+17. [x] Optional exposure check after a PMKID match: query Pwned Passwords for
+    only that verified candidate, transmit a SHA-1 prefix only, and record the
+    redacted count/outcome. No breached-password dump is downloaded or stored.
 
 Validation: `PYTHONPATH=src python -B -m unittest discover -s tests -v`
-passes 46 tests; 1 symlink-child test is skipped where Windows does not
+passes 48 tests; 1 symlink-child test is skipped where Windows does not
 permit creating directory links. The GUI module imports and source parses.
 The desktop GUI and a real authorized domain have **not** been exercised
 end-to-end in this session. Any previously opened Tk window predates these

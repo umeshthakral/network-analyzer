@@ -75,6 +75,12 @@ cryptographically matches the imported PMKID. The report records the artifact
 SHA-256 and number of attempts, never the matched key. A miss is
 **inconclusive**, not evidence that the network is secure. This app does not
 disconnect clients, join networks or generate artifacts for the import path.
+After a match, the operator may separately opt in to check that one candidate
+against Pwned Passwords. Only the first five characters of its SHA-1 hash are
+sent; the key and network identifiers are not. The result is a corpus match,
+not evidence that the corpus was the source of the network key. This uses a
+hash-prefix service rather than downloading or storing a breached-password
+dump.
 **Capture WPA2 PMKID (Passive)** can instead listen in-app for a WPA2
 EAPOL M1 PMKID on a separately configured monitor-mode interface. It requires
 the optional `scapy` Python package and a supported capture driver (Npcap on

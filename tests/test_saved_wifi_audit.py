@@ -10,7 +10,8 @@ from unittest.mock import Mock, patch
 from core.engagement import EngagementStore
 from core.hibp_checker import HIBPChecker
 from core.saved_wifi_audit import (
-    assess_wifi_credential, list_saved_profiles, read_saved_passphrase, review_passphrase,
+    assess_password_breach, assess_wifi_credential, list_saved_profiles,
+    read_saved_passphrase, review_passphrase,
 )
 
 
@@ -132,6 +133,30 @@ class SavedWifiAuditTests(unittest.TestCase):
                 assess_wifi_credential("a-password", network, store.engagement,
                                        "AA:BB:CC:DD:EE:FF", "saved_on_this_pc", checker,
                                        profile_name="Other")
+
+    def test_verified_candidate_breach_lookup_is_redacted_and_classified(self):
+        secret = "RecoveredLabPassword123!"
+        checker = Mock()
+        checker.check_password.return_value = (427, "Found")
+        confirmed = assess_password_breach(
+            secret, "Owned lab", "AA:BB:CC:DD:EE:FF", checker
+        )
+        self.assertEqual(confirmed.outcome, "confirmed")
+        self.assertIn("427 occurrence(s)", confirmed.evidence)
+        self.assertNotIn(secret, repr(confirmed))
+        checker.check_password.assert_called_once_with(secret)
+
+        checker.check_password.return_value = (0, "No match")
+        not_detected = assess_password_breach(
+            secret, "Owned lab", "AA:BB:CC:DD:EE:FF", checker
+        )
+        self.assertEqual(not_detected.outcome, "not_detected")
+        self.assertIn("not proof of safety", not_detected.evidence)
+
+        checker.check_password.return_value = (-1, "Unavailable")
+        unknown = assess_password_breach(secret, "Owned lab", "AA:BB:CC:DD:EE:FF", checker)
+        self.assertEqual(unknown.outcome, "inconclusive")
+        self.assertNotIn(secret, unknown.evidence)
 
     @patch("core.hibp_checker.urllib.request.urlopen")
     def test_breach_lookup_sends_hash_prefix_only(self, urlopen):

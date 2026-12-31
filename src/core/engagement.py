@@ -19,7 +19,7 @@ CHECK_CATALOG = {
     "wireless.tkip": "TKIP cipher (passive)",
     "wireless.cipher": "Missing Wi-Fi cipher details (passive)",
     "wireless.credential_pattern": "Owner-provided key: local weak-pattern check (opt-in)",
-    "wireless.credential_breach": "Owner-provided key: public breach match (opt-in)",
+    "wireless.credential_breach": "Wi-Fi key: public breach match (opt-in)",
     "wireless.offline_pmkid_match": "WPA2-Personal PMKID: bounded offline candidate check (opt-in)",
     "wireless.wps": "WPS configuration (requires validated integration)",
     "wireless.pmf": "Protected management frames (requires validated integration)",

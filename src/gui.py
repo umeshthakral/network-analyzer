@@ -6,6 +6,7 @@ import subprocess
 import os
 import queue
 import threading
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from html import escape
 import json
@@ -34,7 +35,8 @@ from core.network_utils import normalize_mac
 from core.offline_pmkid import load_pmkid_record, verify_record
 from core.passive_pmkid import capture_interfaces, capture_pmkid
 from core.saved_wifi_audit import (
-    assess_wifi_credential, list_saved_profiles, read_saved_passphrase, review_passphrase,
+    assess_password_breach, assess_wifi_credential, list_saved_profiles,
+    read_saved_passphrase, review_passphrase,
 )
 from core.wireless_checks import assess_wireless
 
@@ -85,6 +87,7 @@ class NetworkSecurityAuditor:
         self._log_queue = queue.Queue()
         self._assessment_running = False
         self._scan_running = False
+        self._proof_probe_running = False
         self._log_history = []
         self._log_window = None
         self.results_text = None
@@ -295,6 +298,29 @@ class NetworkSecurityAuditor:
                                 self._log("No nearby networks were reported by Windows.")
                                 self._status("No Wi-Fi networks found")
                                 self._set_dashboard("No nearby Wi-Fi networks were reported by Windows.")
+                    elif kind == "proof_options_ready":
+                        (engagement_id, network, saved, capture_ready, dialog) = value
+                        self._proof_probe_running = False
+                        if not dialog.winfo_exists():
+                            continue
+                        current = self.engagements.engagement
+                        same_selection = (
+                            self.selected_network
+                            and self.selected_network.get("ssid") == network.get("ssid")
+                            and {
+                                normalize_mac(b.get("bssid", ""))
+                                for b in self.selected_network.get("bssids", [])
+                            } == {
+                                normalize_mac(b.get("bssid", ""))
+                                for b in network.get("bssids", [])
+                            }
+                        )
+                        if not current or current.id != engagement_id or not same_selection:
+                            dialog.destroy()
+                            self._log("Proof options discarded because the selected engagement or AP changed.")
+                            continue
+                        dialog.destroy()
+                        self._display_proof_options(network, saved, capture_ready)
                     elif kind == "pmkid_progress":
                         dialog, attempts = value
                         if dialog.winfo_exists():
@@ -344,6 +370,38 @@ class NetworkSecurityAuditor:
                                     )
                             except (OSError, ValueError, PermissionError) as exc:
                                 self._log(f"Could not record offline result: {exc}")
+                    elif kind == "breach_done":
+                        self._assessment_running = False
+                        engagement_id, assessment, error = value
+                        if error:
+                            self._log(f"Breach lookup could not be recorded: {error}")
+                            self._status("Exposure lookup failed")
+                        elif not self.engagements.engagement or self.engagements.engagement.id != engagement_id:
+                            self._log("Breach result discarded: engagement changed during the lookup.")
+                        else:
+                            try:
+                                self.engagements.record(assessment)
+                                self._log(self.engagements.report())
+                                if assessment.outcome == "confirmed":
+                                    self._status("Candidate matched Pwned Passwords")
+                                    self._set_dashboard(
+                                        f"{assessment.target}: the PMKID-verified candidate also "
+                                        "matched Pwned Passwords. Rotate it; the report stores no key."
+                                    )
+                                elif assessment.outcome == "not_detected":
+                                    self._status("No Pwned Passwords match found")
+                                    self._set_dashboard(
+                                        f"{assessment.target}: no match in the queried Pwned Passwords "
+                                        "corpus. This is not proof that the key is safe."
+                                    )
+                                else:
+                                    self._status("Pwned Passwords result inconclusive")
+                                    self._set_dashboard(
+                                        f"{assessment.target}: exposure lookup unavailable; "
+                                        "no breach conclusion was recorded."
+                                    )
+                            except (OSError, ValueError, PermissionError) as exc:
+                                self._log(f"Could not record breach result: {exc}")
                     elif kind == "assessment_done":
                         self._assessment_running = False
                         engagement_id, results, error = value
@@ -516,19 +574,47 @@ class NetworkSecurityAuditor:
     def _show_proof_options(self):
         if not self._need_sel():
             return
-        network = self.selected_network
+        if self._proof_probe_running:
+            self._status("Still checking local Wi-Fi capabilities...")
+            return
+        network = deepcopy(self.selected_network)
+        engagement_id = self.engagements.engagement.id
         ssid = network["ssid"]
         auth = network.get("authentication", "").lower()
-        try:
-            saved = ssid in list_saved_profiles()
-        except RuntimeError:
-            saved = False
-        capture_ready = False
-        if "wpa2" in auth and "personal" in auth:
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Checking local capabilities")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        dialog.status_label = tk.Label(
+            dialog, text="Checking saved profiles and optional capture support...",
+            padx=22, pady=18,
+        )
+        dialog.status_label.pack()
+        tk.Button(dialog, text="Close", command=dialog.destroy).pack(pady=(0, 12))
+        self._proof_probe_running = True
+        self._status("Checking local Wi-Fi capabilities...")
+
+        def probe():
             try:
-                capture_ready = bool(capture_interfaces())
-            except (OSError, RuntimeError):
-                pass
+                saved = ssid in list_saved_profiles()
+            except Exception:
+                saved = False
+            capture_ready = False
+            if "wpa2" in auth and "personal" in auth:
+                try:
+                    capture_ready = bool(capture_interfaces())
+                except Exception:
+                    capture_ready = False
+            self._log_queue.put((
+                "proof_options_ready",
+                (engagement_id, network, saved, capture_ready, dialog),
+            ))
+
+        threading.Thread(target=probe, daemon=True).start()
+
+    def _display_proof_options(self, network, saved, capture_ready):
+        ssid = network["ssid"]
+        auth = network.get("authentication", "").lower()
         findings = [
             item for item in self.engagements.current_assessments()
             if item.target == ssid and item.bssid in self.engagements.engagement.authorized_bssids(ssid)
@@ -879,6 +965,49 @@ class NetworkSecurityAuditor:
             key_field.delete(0, tk.END)
             dialog.destroy()
 
+        def check_exposure():
+            if self._assessment_running:
+                messagebox.showinfo("Breach lookup", "Wait for the current assessment to finish.", parent=dialog)
+                return
+            engagement = self.engagements.engagement
+            if (not engagement
+                    or proof.bssid not in engagement.authorized_bssids(proof.ssid)):
+                messagebox.showerror(
+                    "Breach lookup", "The PMKID result is no longer in the active engagement.",
+                    parent=dialog,
+                )
+                return
+            if not messagebox.askyesno(
+                "Optional exposure lookup",
+                "Check this PMKID-verified candidate against Pwned Passwords?\n\n"
+                "Only the first 5 characters of its SHA-1 hash are sent. "
+                "The full key and network details are not sent. A no-match result "
+                "does not prove the key is safe.",
+                parent=dialog,
+            ):
+                return
+            engagement_id = engagement.id
+            candidate = proof.password
+            self._assessment_running = True
+            self._status("Checking candidate exposure (hash prefix only)...")
+            close()
+
+            def worker():
+                try:
+                    result = assess_password_breach(
+                        candidate, proof.ssid, proof.bssid, self.hibp_checker,
+                        origin="PMKID-verified candidate",
+                    )
+                    error = ""
+                except (OSError, ValueError, PermissionError) as exc:
+                    result, error = None, str(exc)
+                self._log_queue.put(("breach_done", (engagement_id, result, error)))
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        tk.Button(
+            dialog, text="Check exposure corpus (optional)", command=check_exposure,
+        ).pack(pady=5)
         tk.Button(dialog, text="Close and clear display", command=close).pack(pady=10)
         dialog.protocol("WM_DELETE_WINDOW", close)
 

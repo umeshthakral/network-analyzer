@@ -113,24 +113,31 @@ def assess_wifi_credential(password, network, engagement, bssid, source,
         "MEDIUM" if review.reasons else "INFO",
     )]
     if breach_checker is not None:
-        count, _description = breach_checker.check_password(password)
-        if not isinstance(count, int) or isinstance(count, bool) or count < -1:
-            raise ValueError("Invalid breach-check response")
-        outcome = "confirmed" if count > 0 else "not_detected" if count == 0 else "inconclusive"
-        evidence = (
-            f"{origin}; Pwned Passwords returned {count:,} occurrence(s) for the "
-            "owner-provided key via a SHA-1 prefix lookup. This does not prove "
-            "the AP currently uses the key or that Wi-Fi traffic revealed it."
-            if count > 0 else
-            f"{origin}; no match in the queried Pwned Passwords corpus at this time. "
-            "A zero count is not proof of safety."
-            if count == 0 else
-            "Pwned Passwords lookup unavailable; exposure is unknown."
-        )
-        observations.append(Assessment(
-            "wireless.credential_breach", ssid, mac, outcome, evidence,
-            "Rotate this Wi-Fi key, update authorized devices and remove obsolete saved profiles."
-            if count > 0 else "",
-            "HIGH" if count > 0 else "INFO",
+        observations.append(assess_password_breach(
+            password, ssid, mac, breach_checker, origin="Owner-provided key"
         ))
     return observations
+
+
+def assess_password_breach(password, ssid, bssid, breach_checker,
+                           origin="Verified WPA2 candidate"):
+    """Check one supplied value via hash-prefix lookup and retain no secret."""
+    count, _description = breach_checker.check_password(password)
+    if not isinstance(count, int) or isinstance(count, bool) or count < -1:
+        raise ValueError("Invalid breach-check response")
+    outcome = "confirmed" if count > 0 else "not_detected" if count == 0 else "inconclusive"
+    evidence = (
+        f"{origin}; Pwned Passwords returned {count:,} occurrence(s) via a SHA-1 "
+        "prefix lookup. This corpus match alone does not establish which AP uses the key."
+        if count > 0 else
+        f"{origin}; no match in the queried Pwned Passwords corpus at this time. "
+        "A zero count is not proof of safety."
+        if count == 0 else
+        "Pwned Passwords lookup unavailable; exposure is unknown."
+    )
+    return Assessment(
+        "wireless.credential_breach", ssid, normalize_mac(bssid), outcome, evidence,
+        "Rotate this Wi-Fi key, update authorized devices and remove obsolete saved profiles."
+        if count > 0 else "",
+        "HIGH" if count > 0 else "INFO",
+    )
