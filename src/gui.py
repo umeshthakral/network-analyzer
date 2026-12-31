@@ -6,6 +6,9 @@ import subprocess
 import os
 import queue
 import threading
+from datetime import datetime, timedelta, timezone
+from html import escape
+import json
 
 from scanner import WiFiSecurityScanner, NetworkDeviceScanner
 from password_tools import (CredentialStrengthAnalyzer, SecurityStrengthEstimator,
@@ -21,7 +24,10 @@ from core.session_logger import SessionLogger
 from core.config import AppConfig
 from core.task_control import TaskControl
 from core.risk_score import calculate_risk_score
-from core.pdf_report import generate_html_report
+from core.engagement import EngagementStore, normalize_domain
+from core.domain_checks import assess_domain
+from core.local_checks import assess_logs, assess_repository
+from core.wireless_checks import assess_wireless
 
 
 class NetworkSecurityAuditor:
@@ -42,6 +48,7 @@ class NetworkSecurityAuditor:
 
         self.config = AppConfig()
         self.session_logger = SessionLogger(log_dir)
+        self.engagements = EngagementStore()
         self.wordlist_manager = WordlistManager(wordlist_dir)
         self.task_control = TaskControl()
         self.wifi_scanner = WiFiSecurityScanner()
@@ -64,6 +71,7 @@ class NetworkSecurityAuditor:
         self.remediation_engine = RemediationEngine()
         self.current_demo_network = None
         self._log_queue = queue.Queue()
+        self._assessment_running = False
 
         self._build_gui()
         self._process_log_queue()
@@ -103,10 +111,45 @@ class NetworkSecurityAuditor:
         def _s(title, color):
             tk.Label(sidebar, text=title, font=("Arial", 10, "bold"),
                     bg="#34495e", fg=color).pack(pady=(12, 3), anchor=tk.W, padx=12)
+        legacy_active = {
+            "_auto_validate", "_check_saved", "_check_wps", "_manage_wordlists",
+            "_demo_wps", "_demo_dict",
+            "_demo_extract", "_demo_router", "_demo_deauth", "_demo_pmkid",
+            "_demo_evil_twin", "_demo_krack", "_demo_fragattacks", "_demo_pmf",
+            "_demo_dragonblood", "_demo_beacon_flood", "_demo_hidden_ssid",
+            "_demo_dns_security", "_demo_all", "_demo_mode", "_security_posture",
+            "_device_scan", "_standards", "_show_risk_score", "_remediation_report",
+            "_router_check", "_manual_analysis", "_scorecard", "_crack_time",
+            "_dict_attack", "_pwd_analysis", "_exposure_check", "_show_remediation",
+        }
         def _b(text, cmd, bg="#2980b9", bold=False):
-            tk.Button(sidebar, text=text, command=cmd, font=("Arial", 10, "bold" if bold else "normal"),
+            if cmd.__name__ in legacy_active:
+                return
+            def invoke():
+                cmd()
+            tk.Button(sidebar, text=text, command=invoke, font=("Arial", 10, "bold" if bold else "normal"),
                       bg=bg, fg="white", relief=tk.FLAT, padx=10, pady=4, cursor="hand2").pack(fill=tk.X, padx=8, pady=1)
 
+        _s("ORGANIZATION AUDIT", "#2ecc71")
+        _b("Create / Load Engagement", self._engagement_dialog, "#27ae60", True)
+        _b("Add Selected AP to Scope", self._add_target, "#27ae60")
+        _b("Exclude a BSSID", self._exclude_bssid, "#27ae60")
+        _b("Assess Selected Network", self._assess_selected, "#27ae60", True)
+        _b("Review Finding", self._review_finding, "#27ae60")
+        _b("Track Remediation", self._track_remediation, "#27ae60")
+        _b("Assessment Coverage", self._show_coverage, "#27ae60")
+        _b("Assessment Plan", self._show_plan, "#27ae60")
+        _b("Decepticon Handoff", self._decepticon_handoff, "#27ae60")
+        _s("LOCAL SOURCE & LOGS", "#3498db")
+        _b("New Local Engagement", self._new_local_engagement, "#2980b9")
+        _b("Add Authorized Folder", self._add_folder, "#2980b9")
+        _b("Inspect Repository", self._inspect_repository, "#2980b9", True)
+        _b("Triage Local Logs", self._triage_logs, "#2980b9")
+        _s("OWNED DOMAIN", "#e67e22")
+        _b("New Domain Engagement", self._new_domain_engagement, "#d35400")
+        _b("Add Domain to Scope", self._add_domain, "#d35400")
+        _b("Exclude Domain", self._exclude_domain, "#d35400")
+        _b("DNS & TLS Check", self._inspect_domain, "#d35400", True)
         _s("STEP 1: DISCOVER", "#3498db")
         _b("Scan WiFi Networks", self._scan_wifi, "#3498db", True)
         _b("Select Network", self._select_network, "#2ecc71")
@@ -124,10 +167,8 @@ class NetworkSecurityAuditor:
         _b("Analyze My Network", self._manual_analysis, "#8e44ad")
         _b("Exposure Database Check", self._exposure_check, "#8e44ad")
         _b("All Networks Scorecard", self._scorecard, "#8e44ad")
-        _s("STEP 4: SECURITY ASSESSMENTS", "#c0392b")
         _b("Security Posture Scan", self._security_posture, "#c0392b")
         _b("Security Standards", self._standards, "#c0392b")
-        _s("LIVE SECURITY DEMOS", "#e74c3c")
         _b("Demo: WPS Config Test", self._demo_wps, "#e74c3c", True)
         _b("Demo: Credential Validation", self._demo_dict, "#e74c3c")
         _b("Demo: Credential Audit", self._demo_extract, "#e74c3c")
@@ -136,7 +177,6 @@ class NetworkSecurityAuditor:
         _b("RUN ALL DEMOS", self._demo_all, "#c0392b", True)
         _b("One-Click Demo Mode", self._demo_mode, "#e74c3c", True)
         _b("Risk Score Dashboard", self._show_risk_score, "#f39c12")
-        _s("ADVANCED ASSESSMENT VECTORS", "#8e44ad")
         _b("PMKID Assessment (Clientless)", self._demo_pmkid, "#8e44ad")
         _b("Evil Twin / Rogue AP", self._demo_evil_twin, "#8e44ad")
         _b("KRACK Assessment (CVE-2017)", self._demo_krack, "#8e44ad")
@@ -147,12 +187,13 @@ class NetworkSecurityAuditor:
         _b("Hidden SSID Exposure", self._demo_hidden_ssid, "#8e44ad")
         _b("DNS Security Analysis", self._demo_dns_security, "#8e44ad")
         _s("STEP 5: REPORT", "#27ae60")
-        _b("Full Security Audit", self._full_audit, "#27ae60", True)
+        _b("Read-only Wireless Audit", self._full_audit, "#27ae60", True)
         _b("Remediation Report", self._remediation_report, "#e67e22", True)
         _b("Remediation Guide", self._show_remediation)
         _b("Final Report", self._final_report, "#e67e22", True)
         _b("Export Report", self._export_report)
         _b("Settings", self._show_settings, "#7f8c8d")
+        _s("Legacy active checks disabled pending safety review", "#e67e22")
         tk.Label(sidebar, text="", bg="#34495e").pack(pady=5)
 
         # Content area
@@ -194,8 +235,38 @@ class NetworkSecurityAuditor:
         try:
             while True:
                 msg = self._log_queue.get_nowait()
-                self.results_text.insert(tk.END, msg + "\n")
-                self.results_text.see(tk.END)
+                if isinstance(msg, tuple):
+                    kind, value = msg
+                    if kind == "status":
+                        self.status_bar.config(text=value)
+                    elif kind == "progress":
+                        self.progress_var.set(min(100, value))
+                    elif kind == "stop":
+                        self.task_control.finish()
+                        self.progress_var.set(0)
+                        self.progress_label.config(text="")
+                        self.cancel_btn.config(state=tk.DISABLED)
+                    elif kind == "selection_reset":
+                        self._update_indicator()
+                    elif kind == "assessment_done":
+                        self._assessment_running = False
+                        engagement_id, results, error = value
+                        if error:
+                            self._log(f"Assessment failed: {error}")
+                            self._status("Assessment failed")
+                        elif not self.engagements.engagement or self.engagements.engagement.id != engagement_id:
+                            self._log("Assessment results discarded: engagement changed during the check.")
+                        else:
+                            try:
+                                for result in results:
+                                    self.engagements.record(result)
+                                self._log(self.engagements.report())
+                                self._status("Assessment recorded")
+                            except (OSError, ValueError, PermissionError) as exc:
+                                self._log(f"Could not record assessment: {exc}")
+                else:
+                    self.results_text.insert(tk.END, msg + "\n")
+                    self.results_text.see(tk.END)
         except queue.Empty:
             pass
         self.root.after(100, self._process_log_queue)
@@ -204,7 +275,7 @@ class NetworkSecurityAuditor:
         self.results_text.delete(1.0, tk.END)
 
     def _status(self, msg):
-        self.status_bar.config(text=msg); self.root.update()
+        self._log_queue.put(("status", msg))
 
     def _start_progress(self, total, message=""):
         self.task_control.start(total, message)
@@ -214,16 +285,12 @@ class NetworkSecurityAuditor:
 
     def _update_progress(self, progress=None, message=None):
         if progress is not None:
-            self.progress_var.set(min(100, progress))
+            self._log_queue.put(("progress", progress))
         if message is not None:
-            self.progress_label.config(text=message)
-        self.root.update()
+            self._log_queue.put(("status", message))
 
     def _stop_progress(self):
-        self.task_control.finish()
-        self.progress_var.set(0)
-        self.progress_label.config(text="")
-        self.cancel_btn.config(state=tk.DISABLED)
+        self._log_queue.put(("stop", None))
 
     def _cancel_task(self):
         self.task_control.cancel()
@@ -245,7 +312,340 @@ class NetworkSecurityAuditor:
         if not self.selected_network:
             self._log("No network selected. First: Scan WiFi Networks, Then: Select Network")
             return False
+        if not self.engagements.engagement or not self.engagements.engagement.permits(self.selected_network):
+            self._log("Selected SSID/BSSID is not in an active, unexpired engagement. Create or load an engagement first.")
+            return False
         return True
+
+    def _engagement_dialog(self):
+        from tkinter import simpledialog
+        choice = messagebox.askyesno("Engagement", "Create a new engagement?\nChoose No to load one by ID.")
+        if not choice:
+            engagement_id = simpledialog.askstring("Load engagement", "Engagement ID:", parent=self.root)
+            if engagement_id:
+                try:
+                    self.engagements.load(engagement_id)
+                    self._log(self.engagements.report())
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    messagebox.showerror("Engagement", str(exc))
+            return
+        if not self.selected_network:
+            messagebox.showinfo("Engagement", "Scan and select a network first. Only owned assets may be added.")
+            return
+        bssids = [b.get("bssid", "") for b in self.selected_network.get("bssids", [])]
+        if not bssids:
+            messagebox.showerror("Engagement", "The scan did not provide a BSSID; cannot authorize this target.")
+            return
+        organization = simpledialog.askstring("Engagement", "Organization:", parent=self.root)
+        operator = simpledialog.askstring("Engagement", "Authorized operator:", parent=self.root)
+        bssid = simpledialog.askstring("Engagement", f"Owned BSSID (from scan: {', '.join(bssids)}):", parent=self.root)
+        if not organization or not operator or not bssid:
+            return
+        if bssid.upper() not in [b.upper() for b in bssids]:
+            messagebox.showerror("Engagement", "BSSID must match the selected scan.")
+            return
+        if not messagebox.askyesno("Confirm ownership",
+                f"Confirm you have written authorization to assess {self.selected_network['ssid']} ({bssid}) "
+                f"for {organization}. This local declaration is not proof of ownership."):
+            return
+        expiry = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+        try:
+            engagement = self.engagements.create(
+                organization, operator, self.selected_network["ssid"], bssid, expiry
+            )
+            self._log(f"Engagement created: {engagement.id}\nExpires: {expiry}")
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Engagement", str(exc))
+
+    def _new_local_engagement(self):
+        from tkinter import simpledialog
+        folder = filedialog.askdirectory(title="Select folder you are authorized to inspect")
+        if not folder:
+            return
+        kind = "repository" if messagebox.askyesno(
+            "Folder type", "Inspect this as a source repository?\nChoose No for local logs."
+        ) else "logs"
+        organization = simpledialog.askstring("Engagement", "Organization:", parent=self.root)
+        operator = simpledialog.askstring("Engagement", "Authorized operator:", parent=self.root)
+        if not organization or not operator:
+            return
+        try:
+            canonical = EngagementStore._canonical_folder(folder)
+            if not messagebox.askyesno(
+                "Confirm scope", f"Confirm authorization to read {kind} files in\n{canonical}\n"
+                "Only bounded, offline checks will run."
+            ):
+                return
+            expiry = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+            engagement = self.engagements.create_local(
+                organization, operator, canonical, kind, expiry
+            )
+            self._log(f"Local engagement created: {engagement.id}\nFolder: {canonical}")
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Engagement", str(exc))
+
+    def _add_folder(self):
+        if not self.engagements.engagement:
+            self._log("Create or load an engagement first.")
+            return
+        folder = filedialog.askdirectory(title="Select authorized local folder")
+        if not folder:
+            return
+        kind = "repository" if messagebox.askyesno(
+            "Folder type", "Add this folder as source code?\nChoose No for local logs."
+        ) else "logs"
+        try:
+            canonical = EngagementStore._canonical_folder(folder)
+            if not messagebox.askyesno(
+                "Confirm scope", f"Confirm authorization to add {kind} folder:\n{canonical}"
+            ):
+                return
+            self.engagements.add_folder(canonical, kind)
+            self._log(f"Authorized {kind} folder: {canonical}")
+        except (OSError, ValueError, PermissionError) as exc:
+            messagebox.showerror("Scope", str(exc))
+
+    def _new_domain_engagement(self):
+        from tkinter import simpledialog
+        domain = simpledialog.askstring("Owned domain", "Exact public domain (no URL or wildcard):", parent=self.root)
+        if not domain:
+            return
+        organization = simpledialog.askstring("Engagement", "Organization:", parent=self.root)
+        operator = simpledialog.askstring("Engagement", "Authorized operator:", parent=self.root)
+        if not organization or not operator:
+            return
+        try:
+            canonical = normalize_domain(domain)
+            if not messagebox.askyesno(
+                "Confirm scope", f"Confirm written authorization to check DNS and TLS for {canonical}."
+            ):
+                return
+            expiry = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+            engagement = self.engagements.create_domain(
+                organization, operator, canonical, expiry
+            )
+            self._log(f"Domain engagement created: {engagement.id}\nTarget: {canonical}")
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Engagement", str(exc))
+
+    def _add_domain(self):
+        from tkinter import simpledialog
+        if not self.engagements.engagement:
+            self._log("Create or load an engagement first.")
+            return
+        domain = simpledialog.askstring("Owned domain", "Exact public domain to authorize:", parent=self.root)
+        if not domain:
+            return
+        try:
+            canonical = normalize_domain(domain)
+            if not messagebox.askyesno("Confirm scope", f"Confirm authorization for {canonical}."):
+                return
+            self.engagements.add_domain(canonical)
+            self._log(f"Authorized domain: {canonical}")
+        except (OSError, ValueError, PermissionError) as exc:
+            messagebox.showerror("Scope", str(exc))
+
+    def _exclude_domain(self):
+        from tkinter import simpledialog
+        if not self.engagements.engagement:
+            self._log("Create or load an engagement first.")
+            return
+        domain = simpledialog.askstring("Exclude domain", "Exact domain to exclude:", parent=self.root)
+        if not domain:
+            return
+        try:
+            canonical = normalize_domain(domain)
+            if not messagebox.askyesno("Confirm exclusion", f"Exclude {canonical} from future checks?"):
+                return
+            self.engagements.exclude_domain(canonical)
+            self._log(f"Excluded domain: {canonical}")
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Scope", str(exc))
+
+    def _start_scoped_check(self, target, check):
+        if self._assessment_running or not self.engagements.engagement:
+            self._log("Load an engagement and finish the current assessment first.")
+            return
+        engagement = self.engagements.engagement
+        self._assessment_running = True
+        self._status("Running bounded assessment...")
+
+        def worker():
+            try:
+                results = check(target, engagement)
+                self._log_queue.put(("assessment_done", (engagement.id, results, "")))
+            except (OSError, ValueError, PermissionError) as exc:
+                self._log_queue.put(("assessment_done", (engagement.id, [], str(exc))))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _inspect_repository(self):
+        folder = filedialog.askdirectory(title="Choose an authorized repository folder")
+        if folder:
+            self._start_scoped_check(folder, assess_repository)
+
+    def _triage_logs(self):
+        folder = filedialog.askdirectory(title="Choose an authorized local log folder")
+        if folder:
+            self._start_scoped_check(folder, assess_logs)
+
+    def _inspect_domain(self):
+        from tkinter import simpledialog
+        engagement = self.engagements.engagement
+        if not engagement:
+            self._log("Create or load an engagement first.")
+            return
+        domain = simpledialog.askstring(
+            "Owned domain", f"Choose an authorized domain:\n{', '.join(engagement.domains)}",
+            parent=self.root
+        )
+        if not domain:
+            return
+        try:
+            canonical = normalize_domain(domain)
+            if not engagement.permits_domain(canonical):
+                raise PermissionError("Domain is not authorized or engagement expired")
+            if not messagebox.askyesno(
+                "Network connection", f"Resolve DNS and connect to {canonical}:443? "
+                "No HTTP request or redirect will be followed."
+            ):
+                return
+            self._start_scoped_check(canonical, assess_domain)
+        except (ValueError, PermissionError) as exc:
+            messagebox.showerror("Scope", str(exc))
+
+    def _assess_selected(self):
+        if not self._need_sel():
+            return
+        try:
+            self.engagements.observe(self.selected_network)
+            for result in assess_wireless(self.selected_network, self.engagements.engagement):
+                self.engagements.record(result)
+            self._log(self.engagements.report())
+        except (OSError, ValueError, PermissionError) as exc:
+            messagebox.showerror("Assessment", str(exc))
+
+    def _add_target(self):
+        from tkinter import simpledialog
+        if not self.engagements.engagement or not self.selected_network:
+            messagebox.showinfo("Scope", "Load an engagement, then select a scanned network.")
+            return
+        bssids = [b.get("bssid", "") for b in self.selected_network.get("bssids", [])]
+        bssid = simpledialog.askstring(
+            "Add owned AP", f"Observed BSSID to authorize:\n{', '.join(bssids)}", parent=self.root
+        )
+        if not bssid:
+            return
+        from core.network_utils import normalize_mac
+        if normalize_mac(bssid) not in {normalize_mac(b) for b in bssids}:
+            messagebox.showerror("Scope", "BSSID must be present in the selected scan.")
+            return
+        if not messagebox.askyesno(
+            "Confirm scope change",
+            f"Confirm written authorization to add {self.selected_network['ssid']} ({bssid}) "
+            "to this organization's engagement."
+        ):
+            return
+        try:
+            self.engagements.add_target(self.selected_network["ssid"], bssid)
+            self._log(f"Added authorized AP: {self.selected_network['ssid']} / {bssid}")
+        except (OSError, ValueError, PermissionError) as exc:
+            messagebox.showerror("Scope", str(exc))
+
+    def _exclude_bssid(self):
+        from tkinter import simpledialog
+        if not self.engagements.engagement:
+            self._log("Load an engagement first.")
+            return
+        bssid = simpledialog.askstring("Exclude BSSID", "BSSID to exclude from this engagement:", parent=self.root)
+        if not bssid:
+            return
+        if not messagebox.askyesno("Confirm exclusion", f"Exclude {bssid} from future assessments?"):
+            return
+        try:
+            self.engagements.exclude_bssid(bssid)
+            self._log(f"Excluded BSSID: {bssid}. Historical observations remain in the local audit.")
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Scope", str(exc))
+
+    def _show_plan(self):
+        if not self.engagements.engagement:
+            self._log("Load an engagement first.")
+            return
+        self._log(f"READ-ONLY ASSESSMENT PLAN (revision {self.engagements.plan_revision})")
+        for item in self.engagements.plan.values():
+            self._log(f"{item['ssid']} / {item['bssid']}: {item['check_id']} - {item['status']}")
+        self._log("Run checks by selecting and assessing an authorized AP; "
+                  "blocked checks may be retried after a new scan.")
+
+    def _track_remediation(self):
+        from tkinter import simpledialog
+        findings = [a for a in self.engagements.assessments
+                    if a.outcome == "confirmed" and a.status == "open"
+                    and a.review_decision == "verified"]
+        if not findings:
+            self._log("No open confirmed findings. Assess the authorized network first.")
+            return
+        options = "\n".join(f"{a.id}: {a.check_id} ({a.target})" for a in findings)
+        finding_id = simpledialog.askstring("Track remediation", f"Enter finding ID:\n{options}", parent=self.root)
+        if not finding_id:
+            return
+        owner = simpledialog.askstring("Track remediation", "Owner / team:", parent=self.root)
+        if not owner:
+            return
+        try:
+            self.engagements.mark_for_retest(finding_id, owner)
+            self._log("Marked awaiting retest. After changing the router, scan and assess again to verify.")
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Tracking", str(exc))
+
+    def _review_finding(self):
+        from tkinter import simpledialog
+        findings = [a for a in self.engagements.assessments
+                    if a.outcome == "confirmed" and not a.review_decision]
+        if not findings:
+            self._log("No unreviewed observed findings.")
+            return
+        options = "\n".join(f"{a.id}: {a.check_id} ({a.target})" for a in findings)
+        finding_id = simpledialog.askstring("Review finding", f"Finding ID:\n{options}", parent=self.root)
+        if not finding_id:
+            return
+        reviewer = simpledialog.askstring("Review finding", "Independent reviewer:", parent=self.root)
+        evidence = simpledialog.askstring("Review finding", "Evidence supporting decision:", parent=self.root)
+        if not reviewer or not evidence:
+            return
+        decision = "verified" if messagebox.askyesno(
+            "Review finding", "Did independent verification confirm this finding?\n"
+            "Choose No to record it as rejected."
+        ) else "rejected"
+        try:
+            self.engagements.review(finding_id, reviewer, decision, evidence)
+            self._log(f"Finding review recorded: {decision}.")
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Review", str(exc))
+
+    def _show_coverage(self):
+        if not self.engagements.engagement:
+            self._log("Create or load an engagement first.")
+            return
+        self._log(self.engagements.report())
+
+    def _decepticon_handoff(self):
+        if not self.engagements.engagement:
+            self._log("Create or load an engagement first.")
+            return
+        path = filedialog.asksaveasfilename(
+            title="Export context only (not an approved Decepticon scope)",
+            defaultextension=".json", filetypes=[("JSON", "*.json")]
+        )
+        if not path:
+            return
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(self.engagements.handoff(), handle, indent=2)
+            self._log(f"Context saved: {path}\nDo NOT use as RoE. "
+                      "Create and approve the target scope separately in Decepticon.")
+        except OSError as exc:
+            messagebox.showerror("Handoff", str(exc))
 
     def _run_bg(self, title, func):
         self._clear(); self._status(f"Running {title}...")
@@ -279,9 +679,9 @@ NETWORK SECURITY AUDITOR
 WORKFLOW:
   STEP 1 -> Click 'Scan WiFi Networks' to discover nearby networks
   STEP 2 -> Click 'Select Network' to pick which one to analyze
-  STEP 3 -> Run analysis modules on the SELECTED network only
-  STEP 4 -> Run Live Attack Demos to show real vulnerabilities
-  STEP 5 -> Generate reports & apply remediation fixes
+  STEP 3 -> Create an engagement for your authorized SSID and BSSID
+  STEP 4 -> Run a read-only wireless assessment and track remediation
+  STEP 5 -> Rescan to verify changes, then export the engagement report
 
 QUICK START: Click 'Scan WiFi Networks' to begin.
 """)
@@ -296,15 +696,17 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
         def w():
             try:
                 r = subprocess.run(['netsh', 'wlan', 'show', 'networks', 'mode=bssid'],
-                                 capture_output=True, text=True)
+                                 capture_output=True, text=True, timeout=20)
                 if r.returncode != 0:
                     self._log("Scan failed. Run as Administrator."); self._status("Scan failed"); return
                 self.scanned_networks = self.wifi_scanner.parse_networks(r.stdout)
+                self.selected_network = None
+                self._log_queue.put(("selection_reset", None))
                 self._log(self.wifi_scanner.format_scan_report(self.scanned_networks))
                 self.session_logger.log_scan(len(self.scanned_networks), self.scanned_networks)
                 if self.scanned_networks:
                     self._log(f"\nFound {len(self.scanned_networks)} networks")
-                    self._log("NEXT: Click 'Select Network' to pick one to analyze")
+                    self._log("NEXT: Select the observed network again before assessing.")
                     self._status(f"Scan complete - {len(self.scanned_networks)} networks found")
                 else:
                     self._log("No networks found"); self._status("No networks found")
@@ -850,46 +1252,8 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
         threading.Thread(target=w, daemon=True).start()
 
     def _demo_mode(self):
-        """One-click: scan -> pick strongest target -> run all demos -> show risk score"""
-        self._clear(); self._status("Demo Mode - Auto scanning...")
-        self._log("ONE-CLICK DEMO MODE\n" + "="*60 + "\n")
-        def w():
-            try:
-                # Step 1: Scan
-                self._log("Step 1: Scanning WiFi networks...")
-                r = subprocess.run(['netsh', 'wlan', 'show', 'networks', 'mode=bssid'],
-                                 capture_output=True, text=True)
-                if r.returncode != 0:
-                    self._log("Scan failed. Run as Administrator."); self._status("Demo failed"); return
-                self.scanned_networks = self.wifi_scanner.parse_networks(r.stdout)
-                self._log(self.wifi_scanner.format_scan_report(self.scanned_networks))
-                if not self.scanned_networks:
-                    self._log("No networks found"); self._status("No networks"); return
-                self.session_logger.log_scan(len(self.scanned_networks), self.scanned_networks)
-
-                # Step 2: Auto-select weakest network
-                self.selected_network = self.scanned_networks[0]
-                for net in self.scanned_networks:
-                    rating, _ = self.wifi_scanner.get_security_rating(net)
-                    if rating in ('CRITICAL', 'WARNING'):
-                        self.selected_network = net; break
-                ssid = self.selected_network.get('ssid')
-                self._log(f"\nAuto-selected target: {ssid}")
-                self._update_indicator()
-
-                # Step 3: Run all demos
-                self._log(f"\nRunning all attack demos on: {ssid}")
-                r = self.security_demo.demo_all_assessments(self.selected_network, self.scanned_networks, self._log)
-                self._log(r)
-
-                # Step 4: Risk score
-                self._show_risk_score()
-
-                self._log(f"\nDemo complete! Click 'Final Report' for full results.")
-                self._status("Demo Mode complete")
-            except Exception as e:
-                self._log(f"Error: {str(e)}"); self._status("Demo failed")
-        threading.Thread(target=w, daemon=True).start()
+        self._log("Automatic targeting and active demos are disabled. "
+                  "Select an owned network and create an engagement instead.")
 
     def _show_risk_score(self):
         """Calculate and display risk score dashboard"""
@@ -964,25 +1328,8 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
 
     def _full_audit(self):
         if not self._need_sel(): return
-        self._clear(); self._status("Full audit...")
-        ssid = self.selected_network.get('ssid')
-        self._log(f"FULL SECURITY AUDIT: {ssid}\n{'='*60}\n")
-        def w():
-            try:
-                self._log(f"\nStep 1: Network Details\n"); self._log(self.wifi_scanner.format_single_network(self.selected_network))
-                self._log(f"\nStep 2: Saved Password Check\n"); self._log(self.credential_audit.audit_credentials(self.selected_network))
-                self._log(f"\nStep 3: WPS Vulnerability\n"); self._log(self.wps_checker.scan_single_network(self.selected_network))
-                self._log(f"\nStep 4: Router Config\n"); self._log(self.router_checker.check_configuration())
-                self._log(f"\nStep 5: Devices\n"); self._log(self.device_scanner.scan_devices())
-                self._log(f"\nStep 6: Attack Surface\n"); self._log(self.security_engine.assess_security_posture(self.selected_network, self.scanned_networks))
-                self._log(f"\nStep 7: Security Standards\n"); self._log(self.standards_checker.check_standards(self.selected_network))
-                self._log(f"\n{'='*60}\nFull audit complete for: {ssid}")
-                self._log("NEXT: Click 'Final Report' for comprehensive results")
-                self.session_logger.log('FULL_AUDIT', 'Complete security audit (7 modules)', ssid, True)
-                self._status("Full audit complete")
-            except Exception as e:
-                self._log(f"Error: {str(e)}"); self._status("Audit failed")
-        threading.Thread(target=w, daemon=True).start()
+        self._assess_selected()
+        self._log("Read-only scan assessment complete. Legacy active modules are excluded.")
 
     def _remediation_report(self):
         if not self._need_sel(): return
@@ -993,34 +1340,38 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
         self._run_bg("REMEDIATION GUIDE", self.remediation_engine.get_remediation_guide)
 
     def _final_report(self):
-        self._clear(); self._status("Generating final report...")
-        report = self.session_logger.generate_report()
-        if report:
-            self._log(report)
-            self._log(f"\nReport also saved to: logs/session_log.json")
-            self._status("Final report generated")
-        else:
-            self._log("No findings recorded yet. Run attack demos first.")
-            self._log("Click 'RUN ALL DEMOS' to test all attack vectors.")
-            self._status("No findings")
+        self._clear()
+        self._log(self.engagements.report())
+        self._status("Engagement report generated")
 
     def _export_report(self):
-        self._clear(); self._status("Exporting report...")
+        if not self.engagements.engagement:
+            self._log("Create or load an engagement before exporting.")
+            return
         fp = filedialog.asksaveasfilename(defaultextension=".html",
                                           filetypes=[("HTML Report (Print to PDF)", "*.html"),
                                                     ("JSON Data", "*.json"), ("Text Report", "*.txt")])
         if fp:
-            if fp.endswith('.json'):
-                self.session_logger.export_json(fp)
-            elif fp.endswith('.html'):
-                path = generate_html_report(self.session_logger, self.config, fp)
-                self._log(f"Professional report saved: {path}")
-                self._log(f"Open in browser and Print -> Save as PDF for CEO delivery")
-            else:
-                report = self.session_logger.generate_report()
-                if report:
-                    with open(fp, 'w', encoding='utf-8') as f:
-                        f.write(report)
+            try:
+                with open(fp, 'w', encoding='utf-8') as f:
+                    if fp.lower().endswith('.json'):
+                        from dataclasses import asdict
+                        json.dump({"engagement": asdict(self.engagements.engagement),
+                                   "assessments": [asdict(a) for a in self.engagements.assessments],
+                                   "assets": self.engagements.assets,
+                                   "plan": self.engagements.plan,
+                                   "plan_revision": self.engagements.plan_revision,
+                                   "coverage": self.engagements.coverage(),
+                                   "local_coverage": self.engagements.local_coverage(),
+                                   "domain_coverage": self.engagements.domain_coverage()}, f, indent=2)
+                    elif fp.lower().endswith('.html'):
+                        f.write("<!doctype html><meta charset='utf-8'><title>Wireless Audit</title>"
+                                "<pre>" + escape(self.engagements.report()) + "</pre>")
+                    else:
+                        f.write(self.engagements.report())
+            except OSError as exc:
+                messagebox.showerror("Export failed", str(exc))
+                return
             self._log(f"Report saved: {fp}"); self._status("Report exported")
         else:
             self._status("Export cancelled")

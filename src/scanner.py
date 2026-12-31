@@ -18,7 +18,7 @@ class WiFiSecurityScanner:
                 current = {'ssid': line.split(':', 1)[1].strip() if ':' in line else 'Unknown'}
                 bssids = []
             elif line.startswith('BSSID'):
-                bssids.append({})
+                bssids.append({'bssid': line.split(':', 1)[1].strip() if ':' in line else ''})
             elif ':' in line and current is not None:
                 key = line.split(':', 1)[0].strip().lower()
                 value = line.split(':', 1)[1].strip()

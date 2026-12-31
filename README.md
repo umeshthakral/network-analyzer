@@ -2,6 +2,77 @@
 
 A comprehensive Windows application for WiFi network security analysis and remediation. Built for security analysts, consultants, and anyone who wants to secure their networks.
 
+## Current safety boundary
+
+The supported workflow includes a read-only, operator-scoped wireless
+assessment, bounded offline source/log checks, and an opt-in DNS/TLS check
+for an exact owned public domain. No attack agent or container runtime is used.
+Scan and select a network, then create an engagement for an SSID and observed
+BSSID that you are authorized to assess. Add other owned APs to the same
+engagement with "Add Selected AP to Scope"; exclude any BSSID that must not
+be assessed. An SSID never authorizes a different BSSID by itself.
+"Assess Selected Network" records authentication and cipher observations
+for every in-scope BSSID in the selected scan. A different operator
+must review observed findings with supporting evidence before they can be
+assigned for remediation. Change the router configuration yourself, rescan,
+select the network again, and assess to verify the observed change.
+Reports export only engagement observations, not the legacy session log.
+
+For a non-wireless audit, choose **New Local Engagement** and authorize a
+repository or log folder, or **New Domain Engagement** and authorize one
+exact domain. Additional folders/domains can be added to that engagement.
+**Inspect Repository** searches bounded source files for literal-credential
+and unsafe-code patterns, and inventories declared dependencies without a
+CVE feed. **Triage Local Logs** counts possible failed-auth/error bursts
+without storing log lines. File evidence stores relative paths and line
+numbers, never matched values. Missing/unreadable/skipped files make the
+assessment inconclusive. Findings are rule matches, not proof of exploitation.
+Python 3.11+ is needed to parse `pyproject.toml`; on older versions its
+dependency inventory is marked inconclusive.
+
+**DNS & TLS Check** requires an explicit confirmation each time. It resolves
+only the exact authorized domain, refuses private/non-public answers, and
+connects to the validated IP on port 443 to inspect the hostname-validated
+certificate. It makes no HTTP request or redirect. DNS/TLS diagnostics do
+not test the web application or prove external exposure is absent.
+
+"Assessment Coverage" shows both tested and not-tested checks per authorized
+BSSID; a negative result is limited to the check performed, not proof the
+network is safe. "Assessment Plan" persists pending, completed and blocked
+read-only checks per AP, folder and domain. Loading the engagement restores
+the plan; retry blocked checks after the underlying issue is addressed.
+"Decepticon Handoff" exports a minimal informational JSON
+packet (authorized wireless identifiers, observations and coverage). This is
+**not** a Decepticon RoE or authorization file, does not launch Decepticon,
+and does not enable its agents. Provision the target and review scope separately
+in a Decepticon installation following its own engagement workflow. Its agent
+runtime needs Docker services and its own configuration; installing an SDK
+alone does not run it.
+See [DECEPTICON_ROADMAP.md](DECEPTICON_ROADMAP.md) for the capability map,
+missing prerequisites, and safe integration boundaries.
+
+Legacy active demos and auto-targeting are unavailable in the GUI: they can
+disconnect Wi-Fi, modify saved profiles, disclose credentials, or make unsupported
+security claims. Their old implementation remains in source for review, but
+must not be used as an authorized or production assessment path. An engagement
+entered locally is an operator assertion, not proof of ownership. BSSID/SSID
+matching is not sufficient to safely authorize active radio or router operations.
+
+Engagement records are stored under `%LOCALAPPDATA%\NetworkSecurityAuditor` on
+Windows. Retain them securely; they include network identifiers and operator
+names. Load an existing engagement by its ID using "Create / Load Engagement".
+Each new engagement expires after 24 hours.
+
+See [LOCAL_FEATURE_PLAN.md](LOCAL_FEATURE_PLAN.md) for the delivered local
+capability checklist and explicit runtime-dependent exclusions.
+The feature inventory and vulnerability examples below describe historical
+modules still present in source; they are **not** claims of verified coverage
+in the supported engagement report. A scan of Wi-Fi advertisements cannot
+establish that WPS, PMF, a router admin account, or an external service is safe.
+Broader inventory and specialist application/cloud modules still require
+separate scoped integrations and tests before they can be enabled. Reviewer
+identity is self-declared, not authenticated by this local app.
+
 ## Workflow
 
 ```
@@ -48,7 +119,7 @@ STEP 5: REPORT     →  Full audit, remediation guide, export reports
 
 ### Prerequisites
 - Windows 10/11
-- Python 3.x
+- Python 3.9+
 - Run as Administrator for full functionality
 
 ### Run
@@ -58,7 +129,7 @@ git clone https://github.com/umeshthakral/network-analyzer.git
 cd network-analyzer
 
 # Run the tool
-python src/network_security_auditor.py
+python src/main.py
 
 # Or double-click
 run.bat
@@ -68,10 +139,12 @@ run.bat
 
 1. **Scan**: Click "Scan WiFi Networks" to discover all nearby networks
 2. **Select**: Click "Select Network" and pick which one to analyze
-3. **Analyze**: Run any analysis module - it focuses on the selected network only
-4. **My Networks**: Use "Analyze My Network" to manually enter SSID + password for networks you own but aren't near
-5. **Compare**: Use "All Networks Scorecard" to see all analyzed networks side-by-side
-6. **Fix**: Follow the "Remediation Guide" for step-by-step security improvements
+3. **Authorize**: Create an engagement with your organization, operator, and owned BSSID
+4. **Analyze**: Run "Assess Selected Network", then review observations with a different operator
+5. **Remediate**: Assign verified findings, update your equipment, rescan, reselect, and retest
+6. **Export**: View coverage and export the engagement report as HTML, JSON, or text
+
+Run offline unit tests with `PYTHONPATH=src python -m unittest discover -s tests`.
 
 ## Common Vulnerabilities Detected
 
@@ -99,10 +172,12 @@ run.bat
 ```
 network-analyzer/
 ├── src/
-│   └── network_security_auditor.py   # Main application
+│   ├── main.py                        # Main application
+│   ├── gui.py                         # Windows interface
+│   └── core/engagement.py             # Scope and evidence records
 ├── run.bat                            # Windows launcher
 ├── README.md                          # This file
-└── LICENSE                            # MIT License
+└── LICENSE                            # GPL-3.0 License
 ```
 
 ## Security Best Practices
@@ -122,4 +197,4 @@ This tool is for **defensive security** purposes only - auditing YOUR OWN networ
 
 ## License
 
-MIT License - see LICENSE file
+GPL-3.0 License - see LICENSE file

@@ -1,0 +1,72 @@
+# Local capability implementation plan
+
+This is the delivery checklist for Decepticon-inspired capabilities that can
+run inside this Windows Python app without the Decepticon agent/Docker runtime.
+"Complete" below means a bounded, evidence-backed local implementation, NOT
+feature parity with Decepticon or proof that a target is secure.
+
+## Scope and acceptance criteria
+
+1. [x] Wireless engagement: explicit owned SSID/BSSID pairs, expiry and BSSID
+   exclusions. Active legacy demonstrations are hidden; unrelated nearby APs
+   cannot be assessed through the supported GUI.
+2. [x] Wireless read-only checks: scan-advertised authentication/cipher/TKIP,
+   with unobserved capabilities clearly marked `not_tested` or `inconclusive`.
+3. [x] Persisted plan, coverage, peer-review decision, manual remediation owner,
+   and retest. The assessor's name cannot serve as the reviewer; reviewer
+   identity is still self-declared, not authenticated.
+4. [x] Local target scope: add an explicitly approved repository folder or
+   log folder without requiring a Wi-Fi target. Resolve the path, reject
+   symlink/junction roots and exclude linked children. Expiry must still apply.
+5. [x] Offline source checks: bounded read-only scan for literal credential
+   candidates and potentially unsafe constructs. Store rule, relative path
+   and line number, NEVER a matched credential or source line. Results are
+   candidates until peer review, not proven exploitability.
+6. [x] Offline dependency inventory: parse supported manifests/lockfile
+   metadata without downloading packages or claiming CVE coverage. Distinguish
+   missing manifests and unsupported formats from a clean bill of health.
+7. [x] Local log triage: bounded read-only failed-auth/error counts with
+   per-file/line-number evidence only; no raw log lines, user IDs or IPs stored.
+   No sensor, continuous monitoring or complete detection coverage is implied.
+8. [x] Opt-in domain diagnostics: scope exact domain(s), explicitly confirm
+   each run, query DNS and connect to HTTPS/443 with timeouts. Do not follow
+   redirects, brute force, enumerate subdomains, or claim remote application
+   security; classify failures as inconclusive, not safe. Prevent localhost,
+   cloud metadata and private/reserved IP destinations.
+9. [x] GUI: create/load local or wireless engagements, add targets, run only
+   supported checks, show plan/coverage and review, and export HTML (escaped),
+   JSON and text. Legacy active checks stay disabled.
+10. [x] Verification: offline unit tests for scope expiry, wrong asset, link
+    traversal, bounded scan, redaction, classification, plan persistence and
+    report export; document Windows UI smoke-test limits.
+
+Validation: `PYTHONPATH=src python -B -m unittest discover -s tests -v`
+passes 22 tests; 1 symlink-child test is skipped where Windows does not
+permit creating directory links. The GUI module imports and source parses.
+The desktop GUI and a real authorized domain have **not** been exercised
+end-to-end in this session. The currently running Tk window predates these
+changes: close and relaunch it for a manual smoke test. Do not run domain
+checks without explicit ownership approval.
+
+## Runtime-dependent or unavailable integrations: NOT in this build
+
+- Decepticon autonomous agent graphs, model routing, LLM skill orchestration,
+  graph database, Docker/OpenShell sandbox, Kali toolchain and C2 sessions.
+- Exploitation, credential attacks, phishing, persistence, wireless frame
+  injection, AD/cloud/ICS/mobile specialists and automatic patch execution.
+- AutoBot's local sensor/Blue mode, a continuous attack/defend/verify loop,
+  and cloud/repo/provider-specific integrations needing credentials or their
+  own deployment. A local log reader is not a Blue sensor.
+- Vulnerability/CVE claims without an up-to-date, authenticated advisory
+  source and matching package/version rules; no such feed is included.
+
+## Guardrails
+
+All targets are operator-declared. The app does not verify legal ownership or
+authenticate reviewers. File and domain scope remain independent of Wi-Fi
+scope. Checks use bounded resources and record only minimized evidence.
+An exported context packet is NOT Decepticon authorization. Never turn an
+SSID/BSSID into domain/IP permission or reactivate the legacy attack modules.
+
+Source: https://github.com/BitterSecurity/Decepticon/blob/main/docs/engagement-workflow.md
+Runtime boundary: https://github.com/BitterSecurity/Decepticon/blob/main/docs/architecture.md
