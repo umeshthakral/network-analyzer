@@ -18,6 +18,34 @@ assigned for remediation. Change the router configuration yourself, rescan,
 select the network again, and assess to verify the observed change.
 Reports export only engagement observations, not the legacy session log.
 
+**Audit My Saved Wi-Fi Key** is the practical, opt-in credential check. On
+Windows, choose a profile already saved on this PC; the tool reads only that
+profile with `netsh wlan show profile ... key=clear`, displays the key masked
+in a temporary dialog, and offers a hold-to-reveal button and specific
+remediation advice. **Check My Entered Key** analyzes a passphrase you supply
+when no profile is saved. Neither path saves the raw key or adds it to
+reports/session logs. Closing the dialog clears its displayed
+field; Python/Tk memory is not guaranteed to be securely erased. A missing
+key or unsupported profile is **unknown**, not "safe." These heuristics do
+not prove a passphrase has never been leaked. A scan of nearby Wi-Fi beacons
+cannot recover an unsaved WPA2/WPA3 key.
+
+For a client-facing, **redacted credential proof**, first scan and select the
+authorized WPA2/WPA3-Personal SSID/BSSID and create an engagement. Review a
+locally saved or owner-entered key, then select **Record redacted evidence for
+selected AP** in the private dialog. Confirm which AP the key belongs to.
+You can optionally check the key against Have I Been Pwned's Pwned Passwords
+corpus: only the first five characters of its SHA-1 hash are sent to the
+service, and the rest is compared locally. A positive match is evidence that
+the owner-provided key appears in that corpus, **not** that the tool recovered
+it from radio traffic or entered the network. A negative or unavailable
+lookup is not a clean bill of health. The report includes a summary of
+peer-reviewed findings, pending reviews, and coverage gaps; a
+different reviewer must verify findings before they enter that summary.
+Reviewer identity is self-declared in this local app. A breach match alone
+does not establish that the AP currently uses that key; confirm its current
+configuration independently before representing it as a live-network finding.
+
 For a non-wireless audit, choose **New Local Engagement** and authorize a
 repository or log folder, or **New Domain Engagement** and authorize one
 exact domain. Additional folders/domains can be added to that engagement.

@@ -39,12 +39,24 @@ feature parity with Decepticon or proof that a target is secure.
 10. [x] Verification: offline unit tests for scope expiry, wrong asset, link
     traversal, bounded scan, redaction, classification, plan persistence and
     report export; document Windows UI smoke-test limits.
+11. [x] Owner-authorized credential review: explicitly select a profile saved
+    on this Windows PC, read its existing key without changing Wi-Fi state,
+    show it masked and temporarily reveal it on demand. An entered-passphrase
+    alternative and rule-based fixes work without a saved profile. Never put
+    the plaintext key into the session log, engagement record or export; a
+    missing key is unknown, not "secure." This does not recover unsaved keys
+    from nearby networks.
+12. [x] Customer-facing proof: with an approved SSID/BSSID, optionally query
+    Pwned Passwords using a SHA-1 hash prefix only, store redacted evidence
+    of a match, and separate pending from independently reviewed findings in
+    the report. A positive match proves exposure of an owner-provided key in
+    that corpus; it is not proof of Wi-Fi password recovery or network entry.
 
 Validation: `PYTHONPATH=src python -B -m unittest discover -s tests -v`
-passes 22 tests; 1 symlink-child test is skipped where Windows does not
+passes 30 tests; 1 symlink-child test is skipped where Windows does not
 permit creating directory links. The GUI module imports and source parses.
 The desktop GUI and a real authorized domain have **not** been exercised
-end-to-end in this session. The currently running Tk window predates these
+end-to-end in this session. Any previously opened Tk window predates these
 changes: close and relaunch it for a manual smoke test. Do not run domain
 checks without explicit ownership approval.
 

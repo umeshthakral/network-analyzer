@@ -16,15 +16,18 @@ class HIBPChecker:
                 self.API_URL + prefix,
                 headers={'User-Agent': 'NetworkSecurityAuditor', 'Add-Padding': 'true'})
             with urllib.request.urlopen(req, timeout=10) as response:
-                data = response.read().decode('utf-8')
+                payload = response.read(1_000_001)
+            if len(payload) > 1_000_000:
+                return -1, "Pwned Passwords response exceeded size limit"
+            data = payload.decode('ascii')
             for line in data.splitlines():
                 parts = line.split(':')
                 if len(parts) == 2 and parts[0].strip() == suffix:
                     count = int(parts[1].strip())
                     return count, self._describe(count)
-            return 0, "Not found in any known breaches"
-        except Exception as e:
-            return -1, f"API error: {str(e)[:80]}"
+            return 0, "No match in current Pwned Passwords response"
+        except Exception:
+            return -1, "Pwned Passwords lookup unavailable"
 
     def _describe(self, count):
         if count > 10_000_000: return f"Found {count:,} times - EXTREMELY common breach password"

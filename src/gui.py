@@ -1,7 +1,7 @@
 """GUI and application orchestrator for Network Security Auditor."""
 
 import tkinter as tk
-from tkinter import ttk, scrolledtext, messagebox, filedialog
+from tkinter import ttk, scrolledtext, messagebox, filedialog, simpledialog
 import subprocess
 import os
 import queue
@@ -27,6 +27,10 @@ from core.risk_score import calculate_risk_score
 from core.engagement import EngagementStore, normalize_domain
 from core.domain_checks import assess_domain
 from core.local_checks import assess_logs, assess_repository
+from core.network_utils import normalize_mac
+from core.saved_wifi_audit import (
+    assess_wifi_credential, list_saved_profiles, read_saved_passphrase, review_passphrase,
+)
 from core.wireless_checks import assess_wireless
 
 
@@ -139,6 +143,8 @@ class NetworkSecurityAuditor:
         _b("Track Remediation", self._track_remediation, "#27ae60")
         _b("Assessment Coverage", self._show_coverage, "#27ae60")
         _b("Assessment Plan", self._show_plan, "#27ae60")
+        _b("Audit My Saved Wi-Fi Key", self._audit_saved_wifi, "#27ae60", True)
+        _b("Check My Entered Key", self._audit_entered_wifi, "#27ae60")
         _b("Decepticon Handoff", self._decepticon_handoff, "#27ae60")
         _s("LOCAL SOURCE & LOGS", "#3498db")
         _b("New Local Engagement", self._new_local_engagement, "#2980b9")
@@ -357,6 +363,164 @@ class NetworkSecurityAuditor:
         except (OSError, ValueError) as exc:
             messagebox.showerror("Engagement", str(exc))
 
+    def _audit_saved_wifi(self):
+        if not messagebox.askyesno(
+            "Local credential audit",
+            "Only inspect a Wi-Fi profile on this PC that you are authorized to manage.\n"
+            "The selected key will be read locally and shown masked, not logged or exported.\nContinue?"
+        ):
+            return
+        try:
+            profiles = list_saved_profiles()
+        except RuntimeError as exc:
+            messagebox.showerror("Saved Wi-Fi profiles", str(exc))
+            return
+        if not profiles:
+            messagebox.showinfo("Saved Wi-Fi profiles", "No readable saved profiles found.")
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Choose an authorized saved profile")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        tk.Label(dialog, text="Select a profile saved on this Windows PC:").pack(padx=16, pady=12)
+        choice = ttk.Combobox(dialog, values=profiles, state="readonly", width=46)
+        choice.pack(padx=16, pady=5)
+        if self.selected_network and self.selected_network.get("ssid") in profiles:
+            choice.set(self.selected_network["ssid"])
+
+        def inspect():
+            profile = choice.get()
+            if not profile:
+                return
+            try:
+                password = read_saved_passphrase(profile)
+            except (RuntimeError, ValueError) as exc:
+                messagebox.showerror("Saved Wi-Fi profile", str(exc), parent=dialog)
+                return
+            dialog.destroy()
+            if password is None:
+                messagebox.showinfo(
+                    "No local key available",
+                    "Windows did not provide a saved key for this profile. "
+                    "Enterprise/open networks and insufficient access are possible; "
+                    "this is not a successful password check."
+                )
+                return
+            self._show_private_password_review(profile, password, "saved_on_this_pc")
+
+        tk.Button(dialog, text="Inspect Selected Profile", command=inspect).pack(pady=14)
+
+    def _audit_entered_wifi(self):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Check your own Wi-Fi passphrase")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        tk.Label(dialog, text="Enter a Wi-Fi passphrase you are authorized to review:").pack(padx=16, pady=12)
+        entry = tk.Entry(dialog, show="*", width=42)
+        entry.pack(padx=16, pady=5)
+
+        def inspect():
+            password = entry.get()
+            entry.delete(0, tk.END)
+            dialog.destroy()
+            if password:
+                self._show_private_password_review("Entered passphrase", password, "owner_entered")
+
+        tk.Button(dialog, text="Assess Locally", command=inspect).pack(pady=14)
+
+    def _show_private_password_review(self, profile, password, source):
+        """Deliberately separate from session logging and engagement export."""
+        review = review_passphrase(password, profile)
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Private Wi-Fi credential review")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        tk.Label(dialog, text=f"Local key review: {profile}", font=("Arial", 12, "bold")).pack(padx=16, pady=8)
+        secret = tk.Entry(dialog, show="*", width=48)
+        secret.insert(0, password)
+        secret.pack(padx=16, pady=4)
+        reveal = tk.Button(dialog, text="Hold to reveal key")
+        reveal.pack(pady=4)
+        reveal.bind("<ButtonPress-1>", lambda _event: secret.config(show=""))
+        reveal.bind("<ButtonRelease-1>", lambda _event: secret.config(show="*"))
+        reveal.bind("<Leave>", lambda _event: secret.config(show="*"))
+        dialog.bind("<FocusOut>", lambda _event: secret.config(show="*"))
+        details = "\n".join((
+            f"Length: {review.length} | {review.verdict}",
+            *(f"- {reason}" for reason in review.reasons),
+            "",
+            "Recommended fixes:",
+            *(f"- {fix}" for fix in review.fixes),
+            "",
+            "Heuristics only; no router was contacted and no breach lookup was made.",
+            "For a report, select an authorized AP and record redacted evidence.",
+        ))
+        tk.Label(dialog, text=details, justify=tk.LEFT, wraplength=580).pack(padx=16, pady=12)
+
+        def record_proof():
+            if not self._need_sel() or self._assessment_running:
+                messagebox.showinfo("Credential evidence", "Select an authorized network and finish other checks first.")
+                return
+            network = self.selected_network
+            if source == "saved_on_this_pc" and profile != network["ssid"]:
+                messagebox.showerror(
+                    "Credential evidence", "The saved profile must exactly match the selected SSID.",
+                    parent=dialog,
+                )
+                return
+            authorized = sorted(
+                {normalize_mac(b.get("bssid", "")) for b in network.get("bssids", [])}
+                .intersection(self.engagements.engagement.authorized_bssids(network["ssid"]))
+            )
+            if not authorized:
+                messagebox.showerror("Credential evidence", "No authorized BSSID is in this scan.", parent=dialog)
+                return
+            bssid = authorized[0] if len(authorized) == 1 else simpledialog.askstring(
+                "Choose an AP", f"Enter the owned BSSID for this key:\n{', '.join(authorized)}", parent=dialog
+            )
+            if not bssid:
+                return
+            bssid = normalize_mac(bssid)
+            if bssid not in authorized:
+                messagebox.showerror("Credential evidence", "BSSID is not in scope.", parent=dialog)
+                return
+            if not messagebox.askyesno(
+                "Confirm evidence source",
+                f"Confirm you control the key for {network['ssid']} ({bssid}). "
+                "This checks a key you supplied or saved; it does NOT recover one from Wi-Fi traffic.",
+                parent=dialog,
+            ):
+                return
+            lookup = messagebox.askyesnocancel(
+                "Optional breach lookup",
+                "Query Have I Been Pwned Pwned Passwords? Only the first 5 characters "
+                "of the key's SHA-1 hash are sent to its API. "
+                "Yes: check; No: local patterns only; Cancel: stop.",
+                parent=dialog,
+            )
+            if lookup is None:
+                return
+            candidate = secret.get()
+            secret.delete(0, tk.END)
+            dialog.destroy()
+            checker = self.hibp_checker if lookup else None
+            self._start_scoped_check(
+                network,
+                lambda target, engagement: assess_wifi_credential(
+                    candidate, target, engagement, bssid, source, checker, profile
+                ),
+            )
+
+        tk.Button(dialog, text="Record redacted evidence for selected AP",
+                  command=record_proof).pack(pady=4)
+
+        def close():
+            secret.delete(0, tk.END)
+            dialog.destroy()
+
+        tk.Button(dialog, text="Close and clear display", command=close).pack(pady=10)
+        dialog.protocol("WM_DELETE_WINDOW", close)
+
     def _new_local_engagement(self):
         from tkinter import simpledialog
         folder = filedialog.askdirectory(title="Select folder you are authorized to inspect")
@@ -535,7 +699,6 @@ class NetworkSecurityAuditor:
         )
         if not bssid:
             return
-        from core.network_utils import normalize_mac
         if normalize_mac(bssid) not in {normalize_mac(b) for b in bssids}:
             messagebox.showerror("Scope", "BSSID must be present in the selected scan.")
             return
@@ -579,7 +742,7 @@ class NetworkSecurityAuditor:
 
     def _track_remediation(self):
         from tkinter import simpledialog
-        findings = [a for a in self.engagements.assessments
+        findings = [a for a in self.engagements.current_assessments()
                     if a.outcome == "confirmed" and a.status == "open"
                     and a.review_decision == "verified"]
         if not findings:
@@ -600,7 +763,7 @@ class NetworkSecurityAuditor:
 
     def _review_finding(self):
         from tkinter import simpledialog
-        findings = [a for a in self.engagements.assessments
+        findings = [a for a in self.engagements.current_assessments()
                     if a.outcome == "confirmed" and not a.review_decision]
         if not findings:
             self._log("No unreviewed observed findings.")
@@ -610,7 +773,10 @@ class NetworkSecurityAuditor:
         if not finding_id:
             return
         reviewer = simpledialog.askstring("Review finding", "Independent reviewer:", parent=self.root)
-        evidence = simpledialog.askstring("Review finding", "Evidence supporting decision:", parent=self.root)
+        evidence = simpledialog.askstring(
+            "Review finding", "Evidence supporting decision (never paste a password):",
+            parent=self.root
+        )
         if not reviewer or not evidence:
             return
         decision = "verified" if messagebox.askyesno(
@@ -678,11 +844,13 @@ NETWORK SECURITY AUDITOR
 
 WORKFLOW:
   STEP 1 -> Click 'Scan WiFi Networks' to discover nearby networks
-  STEP 2 -> Click 'Select Network' to pick which one to analyze
-  STEP 3 -> Create an engagement for your authorized SSID and BSSID
-  STEP 4 -> Run a read-only wireless assessment and track remediation
-  STEP 5 -> Rescan to verify changes, then export the engagement report
+  STEP 2 -> Select an owned network and create its scoped engagement
+  STEP 3 -> Assess the AP's advertised security
+  STEP 4 -> Audit a saved or owner-entered key; optionally check breach exposure
+  STEP 5 -> Record redacted proof, request peer review, and assign fixes
+  STEP 6 -> Retest and export a report with verified findings and coverage gaps
 
+Scanning alone cannot reveal an unknown WPA2/WPA3 key. No network is joined.
 QUICK START: Click 'Scan WiFi Networks' to begin.
 """)
 

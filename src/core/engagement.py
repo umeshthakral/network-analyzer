@@ -18,12 +18,15 @@ CHECK_CATALOG = {
     "wireless.authentication": "Wi-Fi authentication (passive)",
     "wireless.tkip": "TKIP cipher (passive)",
     "wireless.cipher": "Missing Wi-Fi cipher details (passive)",
+    "wireless.credential_pattern": "Owner-provided key: local weak-pattern check (opt-in)",
+    "wireless.credential_breach": "Owner-provided key: public breach match (opt-in)",
     "wireless.wps": "WPS configuration (requires validated integration)",
     "wireless.pmf": "Protected management frames (requires validated integration)",
     "router.configuration": "Router configuration (requires owned-device integration)",
     "external.exposure": "External exposure (requires domain/IP authorization)",
 }
 PASSIVE_CHECKS = ("wireless.authentication", "wireless.tkip", "wireless.cipher")
+CREDENTIAL_CHECKS = ("wireless.credential_pattern", "wireless.credential_breach")
 LOCAL_CHECKS = {
     "repository": ("source.credential_pattern", "source.unsafe_pattern", "source.dependencies"),
     "logs": ("log.auth_failures", "log.error_burst"),
@@ -353,7 +356,7 @@ class EngagementStore:
         if not self.engagement:
             raise ValueError("No engagement selected")
         if assessment.asset_kind == "wireless":
-            if assessment.check_id not in PASSIVE_CHECKS:
+            if assessment.check_id not in PASSIVE_CHECKS + CREDENTIAL_CHECKS:
                 raise ValueError("Unsupported wireless check")
             authorized = assessment.bssid in self.engagement.authorized_bssids(assessment.target)
             key = f"{assessment.bssid}/{assessment.check_id}"
@@ -380,6 +383,11 @@ class EngagementStore:
                 elif old.status == "awaiting_retest":
                     old.status = "open"
         self.assessments.append(assessment)
+        if assessment.check_id in CREDENTIAL_CHECKS and key not in self.plan:
+            self.plan[key] = {
+                "ssid": assessment.target, "bssid": assessment.bssid,
+                "check_id": assessment.check_id, "status": "pending", "assessment_id": "",
+            }
         if key in self.plan:
             self.plan[key] = {
                 **self.plan[key],
@@ -470,6 +478,13 @@ class EngagementStore:
                 for domain in self.engagement.domains
                 if domain not in self.engagement.excluded_domains}
 
+    def current_assessments(self):
+        """One current result per asset and check; older results remain in the audit trail."""
+        latest = {}
+        for item in self.assessments:
+            latest[(item.asset_kind, item.target, item.bssid, item.check_id)] = item
+        return list(latest.values())
+
     def handoff(self):
         """Context for a separately authorized Decepticon engagement, never a RoE."""
         if not self.engagement:
@@ -499,6 +514,17 @@ class EngagementStore:
     def report(self):
         if not self.engagement:
             return "No engagement selected."
+        current = self.current_assessments()
+        verified = [a for a in current if a.outcome == "confirmed"
+                    and a.review_decision == "verified" and a.status != "verified_fixed"]
+        pending = [a for a in current if a.outcome == "confirmed"
+                   and not a.review_decision]
+        untested = sum(outcome == "not_tested" for checks in self.coverage().values()
+                       for outcome in checks.values())
+        untested += sum(outcome == "not_tested" for checks in self.local_coverage().values()
+                        for outcome in checks.values())
+        untested += sum(outcome == "not_tested" for checks in self.domain_coverage().values()
+                        for outcome in checks.values())
         lines = [f"ORGANIZATION: {self.engagement.organization}",
                  f"Operator: {self.engagement.operator}",
                  f"Scope: {', '.join(self.engagement.ssids)} | BSSID: {', '.join(self.engagement.bssids)}",
@@ -513,7 +539,19 @@ class EngagementStore:
                  "Results reflect only observed, operator-declared assets; no exploitation performed.",
                  "Local pattern matches need peer review; they do not prove compromise.",
                  "Not assessed: WPS, PMF, router configuration, connected devices, or external exposure.",
+                 "",
+                 "CLIENT DECISION SUMMARY",
+                 f"Peer-reviewed open findings (reviewer identity self-declared): {len(verified)}",
+                 f"Observed findings awaiting review: {len(pending)}",
+                 f"Checks not tested: {untested}",
+                 "An owner-supplied/saved key does not prove the AP currently uses it or that traffic revealed it.",
+                 "A password not in a breach corpus is not proof it is safe.",
                  ""]
+        priority = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "INFO": 3}
+        for item in sorted(verified, key=lambda a: priority.get(a.severity, 4)):
+            lines.append(f"  {item.severity}: {item.check_id} on {item.target} ({item.bssid})"
+                         f" | Owner: {item.owner or 'Unassigned'}"
+                         f" | Fix: {item.recommendation or 'Investigate and remediate'}")
         for bssid, asset in sorted(self.assets.items()):
             lines.append(f"AP {bssid}: {asset['ssid']} | signal {asset['signal']}"
                          f" | channel {asset['channel']} | seen {asset['last_seen']}")
@@ -536,8 +574,10 @@ class EngagementStore:
                 f"  Severity: {item.severity} | Remediation: {item.recommendation or 'None'}",
                 f"  Tracking: {item.status} | Owner: {item.owner or 'Unassigned'}"
                 f" | Due: {item.due_date or 'Unscheduled'}",
+                f"  Observed: {item.recorded_at}",
                 f"  Independent review: {item.review_decision or 'pending'}"
                 f" | Reviewer: {item.reviewer or 'None'}"
+                f" | Time: {item.reviewed_at or 'None'}"
                 f" | Evidence: {item.review_evidence or 'None'}",
             ])
         return "\n".join(lines)
