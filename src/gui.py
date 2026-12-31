@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 import json
 
-from scanner import WiFiSecurityScanner, NetworkDeviceScanner
+from scanner import WiFiSecurityScanner, NetworkDeviceScanner, wifi_scan_readiness
 from password_tools import (CredentialStrengthAnalyzer, SecurityStrengthEstimator,
                             CredentialValidationSimulator, ExposureDatabaseChecker)
 from recovery import CredentialAuditTool, WPSConfigurationChecker, ActiveCredentialValidator
@@ -28,7 +28,8 @@ from core.engagement import EngagementStore, normalize_domain
 from core.domain_checks import assess_domain
 from core.local_checks import assess_logs, assess_repository
 from core.network_utils import normalize_mac
-from core.offline_pmkid import load_pmkid_record, verify_offline_pmkid
+from core.offline_pmkid import load_pmkid_record, verify_offline_pmkid, verify_record
+from core.passive_pmkid import capture_interfaces, capture_pmkid
 from core.saved_wifi_audit import (
     assess_wifi_credential, list_saved_profiles, read_saved_passphrase, review_passphrase,
 )
@@ -147,6 +148,7 @@ class NetworkSecurityAuditor:
         _b("Assessment Plan", self._show_plan, "#27ae60")
         _b("Audit My Saved Wi-Fi Key", self._audit_saved_wifi, "#27ae60", True)
         _b("Check My Entered Key", self._audit_entered_wifi, "#27ae60")
+        _b("Capture WPA2 PMKID (Passive)", self._capture_wpa2_pmkid, "#27ae60", True)
         _b("Verify WPA2 Capture (Offline)", self._verify_wpa2_capture, "#27ae60", True)
         _b("Decepticon Handoff", self._decepticon_handoff, "#27ae60")
         _s("LOCAL SOURCE & LOGS", "#3498db")
@@ -261,6 +263,12 @@ class NetworkSecurityAuditor:
                         dialog, attempts = value
                         if dialog.winfo_exists():
                             dialog.status_label.config(text=f"Checked {attempts:,} candidates...")
+                    elif kind == "pmkid_listening":
+                        dialog, remaining = value
+                        if dialog.winfo_exists():
+                            dialog.status_label.config(
+                                text=f"Listening for an approved WPA2 PMKID ({remaining}s left)..."
+                            )
                     elif kind == "pmkid_done":
                         self._assessment_running = False
                         engagement_id, proof, error, dialog, cancelled = value
@@ -438,6 +446,86 @@ class NetworkSecurityAuditor:
             messagebox.showerror("Guided audit", str(exc))
             return
         self._assess_selected()
+
+    def _capture_wpa2_pmkid(self):
+        if not self._need_sel() or self._assessment_running:
+            return
+        network = self.selected_network
+        if "wpa2" not in network.get("authentication", "").lower() or \
+                "personal" not in network.get("authentication", "").lower():
+            messagebox.showinfo("Passive capture", "Only WPA2-Personal PMKIDs are supported.")
+            return
+        try:
+            interfaces = capture_interfaces()
+        except RuntimeError as exc:
+            messagebox.showerror("Capture prerequisites", str(exc))
+            return
+        if not interfaces:
+            messagebox.showerror("Capture prerequisites", "No capture interface available.")
+            return
+        interface = simpledialog.askstring(
+            "Monitor adapter", "Enter a separately configured monitor-mode interface:\n"
+            + "\n".join(interfaces), parent=self.root,
+        )
+        if not interface:
+            return
+        if interface not in interfaces:
+            messagebox.showerror("Capture prerequisites", "Select an interface from the list.")
+            return
+        wordlist = filedialog.askopenfilename(
+            title="Choose a UTF-8 candidate list (5,000 entries maximum)",
+            filetypes=[("Text wordlist", "*.txt"), ("All files", "*.*")],
+        )
+        if not wordlist:
+            return
+        if not messagebox.askyesno(
+            "Authorize passive capture",
+            "Confirm written permission for this exact SSID/BSSID and capture interface. "
+            "This listens for up to 60 seconds; it will not switch adapter modes, tune channels, "
+            "deauthenticate clients or connect. The adapter must already be tuned to this AP. "
+            "No PMKID may be observed even when the network is in range.",
+        ):
+            return
+        engagement = self.engagements.engagement
+        cancelled = threading.Event()
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Passive WPA2 PMKID capture")
+        dialog.transient(self.root)
+        dialog.status_label = tk.Label(dialog, text="Listening for approved AP traffic...")
+        dialog.status_label.pack(padx=20, pady=14)
+
+        def cancel():
+            cancelled.set()
+            dialog.status_label.config(text="Stopping capture...")
+
+        tk.Button(dialog, text="Cancel", command=cancel).pack(pady=10)
+        dialog.protocol("WM_DELETE_WINDOW", cancel)
+        self._assessment_running = True
+
+        def worker():
+            try:
+                record = capture_pmkid(
+                    interface, network, engagement, timeout=60, cancel=cancelled,
+                    progress=lambda remaining: self._log_queue.put(
+                        ("pmkid_listening", (dialog, remaining))
+                    ),
+                )
+                if not record:
+                    proof, error = None, "No approved PMKID observed (not proof of safety)."
+                else:
+                    proof = verify_record(
+                        record, wordlist, network, engagement, cancelled,
+                        lambda attempts: self._log_queue.put(
+                            ("pmkid_progress", (dialog, attempts))
+                        ),
+                        source="passively observed",
+                    )
+                    error = ""
+            except (OSError, ValueError, PermissionError, RuntimeError) as exc:
+                proof, error = None, str(exc)
+            self._log_queue.put(("pmkid_done", (engagement.id, proof, error, dialog, cancelled)))
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _verify_wpa2_capture(self):
         if not self._need_sel() or self._assessment_running:
@@ -1049,6 +1137,11 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
         self._log("SCANNING WIFI NETWORKS...\n")
         def w():
             try:
+                ready, reason = wifi_scan_readiness()
+                if not ready:
+                    self._log(reason)
+                    self._status("Wi-Fi adapter unavailable")
+                    return
                 r = subprocess.run(['netsh', 'wlan', 'show', 'networks', 'mode=bssid'],
                                  capture_output=True, text=True, timeout=20)
                 if r.returncode != 0:

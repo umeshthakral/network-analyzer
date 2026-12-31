@@ -2,3 +2,6 @@
 # Currently uses Python standard library only.
 # Optional (for enhanced PDF reports on systems that support it):
 # reportlab>=4.0.0
+# Optional for passive WPA2 PMKID observation (requires a monitor-mode adapter
+# and a supported capture driver, such as Npcap on Windows):
+# scapy>=2.5.0

@@ -3,10 +3,12 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from core.engagement import Assessment, EngagementStore
 from core.wireless_checks import assess_wireless
-from scanner import WiFiSecurityScanner
+from scanner import WiFiSecurityScanner, wifi_scan_readiness
 
 
 SCAN = """SSID 1 : Office
@@ -43,6 +45,17 @@ class EngagementTests(unittest.TestCase):
         networks = WiFiSecurityScanner().parse_networks(output)
         self.assertEqual([item["ssid"] for item in networks], ["Office", "Guest"])
         self.assertEqual(networks[0]["bssids"][0]["bssid"], "aa:bb:cc:dd:ee:ff")
+
+    @patch("scanner.subprocess.run")
+    def test_missing_wifi_interface_is_reported_before_scanning(self, run):
+        run.return_value = SimpleNamespace(returncode=1, stdout="")
+        ready, message = wifi_scan_readiness()
+        self.assertFalse(ready)
+        self.assertIn("virtual Ethernet", message)
+        run.assert_called_once_with(
+            ["netsh", "wlan", "show", "interfaces"],
+            capture_output=True, text=True, timeout=8,
+        )
 
     def test_matching_ssid_with_other_bssid_is_denied(self):
         self.network["bssids"][0]["bssid"] = "00:11:22:33:44:55"

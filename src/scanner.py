@@ -4,6 +4,24 @@ import subprocess
 import re
 
 
+def wifi_scan_readiness():
+    """Check that Windows exposes a Wi-Fi interface; this is not a monitor-mode test."""
+    try:
+        result = subprocess.run(
+            ["netsh", "wlan", "show", "interfaces"],
+            capture_output=True, text=True, timeout=8,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False, "Windows Wi-Fi interface check failed."
+    if result.returncode or "no wireless interface" in result.stdout.lower():
+        return False, (
+            "No usable Windows Wi-Fi interface/WLAN service is available. "
+            "A virtual Ethernet adapter cannot scan or capture radio traffic. "
+            "Use a physical Wi-Fi PC or attach a compatible USB adapter to this machine."
+        )
+    return True, "Wi-Fi interface available for scanning; monitor-mode capture is not verified."
+
+
 class WiFiSecurityScanner:
     def parse_networks(self, output):
         networks = []

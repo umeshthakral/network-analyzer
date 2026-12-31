@@ -58,12 +58,29 @@ allows cancellation and only shows a key in a temporary masked dialog if it
 cryptographically matches the imported PMKID. The report records the artifact
 SHA-256 and number of attempts, never the matched key. A miss is
 **inconclusive**, not evidence that the network is secure. This app does not
-capture PMKIDs, disconnect clients, join networks or generate artifacts.
-Collection requires separately authorized equipment/tools and a compatible
-adapter; not every AP yields a usable PMKID. `WPA*02` EAPOL handshakes, WPA3,
+disconnect clients, join networks or generate artifacts for the import path.
+**Capture WPA2 PMKID (Passive)** can instead listen in-app for a WPA2
+EAPOL M1 PMKID on a separately configured monitor-mode interface. It requires
+the optional `scapy` Python package and a supported capture driver (Npcap on
+Windows), plus a monitor-capable adapter already tuned to the approved AP's
+channel. It listens for up to 60 seconds, filters to the authorized
+SSID/BSSID and does not save raw packets or change interface mode/channel.
+On the demo machine, install the optional package with
+`python -m pip install "scapy>=2.5.0"` and configure the capture driver and
+monitor adapter separately; installing Scapy alone does not enable monitor
+mode.
+On a match, the same bounded offline check and masked reveal are used.
+This has been validated with synthetic frames only, not with a real adapter.
+Not every AP exposes a PMKID, and without an association occurring during
+the window there may be nothing to observe. `WPA*02` EAPOL handshakes, WPA3,
 enterprise authentication, and 64-hex-character raw PSKs are **not**
 supported. Confirm the capture actually came from the owned AP and that the
 key is still current before presenting this as a live-network finding.
+The app now checks for a Windows WLAN interface before scanning and reports
+when it is unavailable. A virtual Ethernet adapter cannot receive raw 802.11
+frames; integrated passive capture would also require a monitor-capable
+Wi-Fi adapter and a supported capture driver. A working scan alone does not
+establish that capture is possible.
 
 For a non-wireless audit, choose **New Local Engagement** and authorize a
 repository or log folder, or **New Domain Engagement** and authorize one

@@ -34,6 +34,7 @@ class OfflineProof:
     sha256: str
     attempts: int
     password: str = field(default="", repr=False)
+    source: str = "imported"
 
     def assessment(self):
         if self.status == "cancelled":
@@ -42,9 +43,9 @@ class OfflineProof:
         return Assessment(
             "wireless.offline_pmkid_match", self.ssid, self.bssid,
             "confirmed" if match else "inconclusive",
-            f"Imported WPA2 PMKID record SHA-256={self.sha256}; "
+            f"{self.source.capitalize()} WPA2 PMKID record SHA-256={self.sha256}; "
             f"{self.attempts} bounded offline candidate(s) checked. "
-            + ("A candidate matched the supplied record. " if match else
+            + ("A candidate matched the PMKID record. " if match else
                "No match in this list; this does not establish a secure key. ")
             + "Capture origin and current AP configuration require independent validation.",
             "Rotate the shared key, update clients, use WPA3 where supported and disable WPS."
@@ -85,6 +86,12 @@ def verify_offline_pmkid(capture_path, wordlist_path, network, engagement,
                          cancel=None, progress=None):
     """No live Wi-Fi actions. Fail closed unless the record matches scoped WPA2."""
     record = load_pmkid_record(capture_path)
+    return verify_record(record, wordlist_path, network, engagement, cancel, progress)
+
+
+def verify_record(record, wordlist_path, network, engagement, cancel=None, progress=None,
+                  source="imported"):
+    """Verify an imported or passively observed PMKID without saving the key."""
     observed = {normalize_mac(b.get("bssid", "")) for b in network.get("bssids", [])}
     if (not engagement.permits(network)
             or record.ssid != network["ssid"]
@@ -107,7 +114,8 @@ def verify_offline_pmkid(capture_path, wordlist_path, network, engagement,
     attempts = 0
     for candidate in candidates:
         if cancel is not None and cancel.is_set():
-            return OfflineProof("cancelled", record.ssid, record.bssid, record.sha256, attempts)
+            return OfflineProof("cancelled", record.ssid, record.bssid, record.sha256, attempts,
+                                source=source)
         if not 8 <= len(candidate) <= 63 or not all(32 <= ord(c) <= 126 for c in candidate):
             continue
         attempts += 1
@@ -117,7 +125,8 @@ def verify_offline_pmkid(capture_path, wordlist_path, network, engagement,
                          hashlib.sha1).digest()[:16]
         if hmac.compare_digest(pmkid, record.pmkid):
             return OfflineProof("matched", record.ssid, record.bssid,
-                                record.sha256, attempts, candidate)
+                                record.sha256, attempts, candidate, source)
         if progress is not None and attempts % 100 == 0:
             progress(attempts)
-    return OfflineProof("not_found", record.ssid, record.bssid, record.sha256, attempts)
+    return OfflineProof("not_found", record.ssid, record.bssid, record.sha256, attempts,
+                        source=source)
