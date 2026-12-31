@@ -90,7 +90,7 @@ def verify_offline_pmkid(capture_path, wordlist_path, network, engagement,
 
 
 def verify_record(record, wordlist_path, network, engagement, cancel=None, progress=None,
-                  source="imported"):
+                  source="imported", candidates=None):
     """Verify an imported or passively observed PMKID without saving the key."""
     observed = {normalize_mac(b.get("bssid", "")) for b in network.get("bssids", [])}
     if (not engagement.permits(network)
@@ -101,14 +101,17 @@ def verify_record(record, wordlist_path, network, engagement, cancel=None, progr
     if "wpa2" not in network.get("authentication", "").lower() or \
             "personal" not in network.get("authentication", "").lower():
         raise ValueError("Only observed WPA2-Personal networks are supported")
-    with Path(wordlist_path).open("rb") as handle:
-        data = handle.read(MAX_WORDLIST_BYTES + 1)
-    if len(data) > MAX_WORDLIST_BYTES:
-        raise ValueError("Candidate list exceeds the 1 MB limit")
-    try:
-        candidates = data.decode("utf-8-sig").splitlines()
-    except UnicodeError:
-        raise ValueError("Candidate list must be UTF-8 text") from None
+    if candidates is None:
+        with Path(wordlist_path).open("rb") as handle:
+            data = handle.read(MAX_WORDLIST_BYTES + 1)
+        if len(data) > MAX_WORDLIST_BYTES:
+            raise ValueError("Candidate list exceeds the 1 MB limit")
+        try:
+            candidates = data.decode("utf-8-sig").splitlines()
+        except UnicodeError:
+            raise ValueError("Candidate list must be UTF-8 text") from None
+    elif not isinstance(candidates, (list, tuple)):
+        raise ValueError("Candidates must be a bounded list")
     if len(candidates) > MAX_CANDIDATES:
         raise ValueError("Candidate list exceeds the 5,000-entry limit")
     attempts = 0

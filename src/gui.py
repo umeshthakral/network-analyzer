@@ -18,17 +18,20 @@ from attacks import SecurityAssessmentEngine, SecurityDemo
 from standards import (SecurityStandardsChecker, RemediationReportGenerator,
                        ManualNetworkAnalyzer, NetworkScorecard, RouterConfigurationChecker)
 from reports import SecurityReportGenerator, RemediationEngine
-from core.wordlist_manager import WordlistManager
+from core.wordlist_manager import WordlistManager, builtin_candidates
 from core.hibp_checker import HIBPChecker
 from core.session_logger import SessionLogger
 from core.config import AppConfig
+from core.candidate_sources import (
+    CACHE_NAME, COMMON_URL, download_common_candidates, prepared_candidates,
+)
 from core.task_control import TaskControl
 from core.risk_score import calculate_risk_score
 from core.engagement import EngagementStore, normalize_domain
 from core.domain_checks import assess_domain
 from core.local_checks import assess_logs, assess_repository
 from core.network_utils import normalize_mac
-from core.offline_pmkid import load_pmkid_record, verify_offline_pmkid, verify_record
+from core.offline_pmkid import load_pmkid_record, verify_record
 from core.passive_pmkid import capture_interfaces, capture_pmkid
 from core.saved_wifi_audit import (
     assess_wifi_credential, list_saved_profiles, read_saved_passphrase, review_passphrase,
@@ -40,7 +43,9 @@ class NetworkSecurityAuditor:
     def __init__(self, root):
         self.root = root
         self.root.title("Network Security Auditor & Remediation Tool")
-        self.root.geometry("1200x800")
+        self.window_width = min(1200, max(800, root.winfo_screenwidth() - 60))
+        self.window_height = min(800, max(600, root.winfo_screenheight() - 80))
+        self.root.geometry(f"{self.window_width}x{self.window_height}")
         self.root.configure(bg="#2c3e50")
 
         self.scanned_networks = []
@@ -51,6 +56,7 @@ class NetworkSecurityAuditor:
         log_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'logs')
         os.makedirs(wordlist_dir, exist_ok=True)
         os.makedirs(log_dir, exist_ok=True)
+        self.wordlist_dir = wordlist_dir
 
         self.config = AppConfig()
         self.session_logger = SessionLogger(log_dir)
@@ -78,6 +84,10 @@ class NetworkSecurityAuditor:
         self.current_demo_network = None
         self._log_queue = queue.Queue()
         self._assessment_running = False
+        self._scan_running = False
+        self._log_history = []
+        self._log_window = None
+        self.results_text = None
 
         self._build_gui()
         self._process_log_queue()
@@ -87,135 +97,94 @@ class NetworkSecurityAuditor:
     # =====================================================================
 
     def _build_gui(self):
-        main_frame = tk.Frame(self.root, bg="#2c3e50")
-        main_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        ink, slate, paper = "#193c3e", "#2b5050", "#eef2ee"
+        main_frame = tk.Frame(self.root, bg=paper)
+        main_frame.pack(fill=tk.BOTH, expand=True)
+        hf = tk.Frame(main_frame, bg=ink, height=82)
+        hf.pack(fill=tk.X)
+        hf.pack_propagate(False)
+        tk.Label(hf, text="NETWORK / SECURITY AUDITOR",
+                 font=("Georgia", 21, "bold"), bg=ink, fg="#f4f2e9").pack(
+                     side=tk.LEFT, padx=26, pady=20)
+        self.selected_label = tk.Label(
+            hf, text="No network selected", font=("Trebuchet MS", 10),
+            bg="#b8523d", fg="white", padx=12, pady=6,
+        )
+        self.selected_label.pack(side=tk.RIGHT, padx=24, pady=20)
 
-        # Header
-        hf = tk.Frame(main_frame, bg="#34495e", height=80)
-        hf.pack(fill=tk.X, pady=(0, 10)); hf.pack_propagate(False)
-        tk.Label(hf, text="Network Security Auditor", font=("Arial", 22, "bold"),
-                 bg="#34495e", fg="#ecf0f1").pack(side=tk.LEFT, padx=20, pady=20)
-        self.selected_label = tk.Label(hf, text="No network selected - Run WiFi Scan first",
-                                       font=("Arial", 11), bg="#e74c3c", fg="white", padx=15, pady=5)
-        self.selected_label.pack(side=tk.RIGHT, padx=20, pady=20)
-
-        # Content
-        cf = tk.Frame(main_frame, bg="#2c3e50"); cf.pack(fill=tk.BOTH, expand=True)
-
-        # Scrollable sidebar
-        sc = tk.Frame(cf, bg="#34495e", width=260); sc.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 10))
+        cf = tk.Frame(main_frame, bg=paper)
+        cf.pack(fill=tk.BOTH, expand=True, padx=16, pady=16)
+        sc = tk.Frame(cf, bg=slate, width=195)
+        sc.pack(side=tk.LEFT, fill=tk.Y, padx=(0, 16))
         sc.pack_propagate(False)
-        canvas = tk.Canvas(sc, bg="#34495e", width=250, highlightthickness=0)
-        sbar = tk.Scrollbar(sc, orient=tk.VERTICAL, command=canvas.yview)
-        canvas.configure(yscrollcommand=sbar.set)
-        sidebar = tk.Frame(canvas, bg="#34495e")
-        sidebar.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.create_window((0, 0), window=sidebar, anchor=tk.NW, width=240)
-        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True); sbar.pack(side=tk.RIGHT, fill=tk.Y)
-        canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-1*(e.delta/120)), "units"), add="+")
+        tk.Label(sc, text="WORKSPACE", font=("Trebuchet MS", 11, "bold"),
+                 bg=slate, fg="#abd8c0").pack(anchor=tk.W, padx=16, pady=(22, 8))
+        tk.Label(sc, text="Owned Wi-Fi only.\nEvidence, not guesses.",
+                 font=("Trebuchet MS", 10), bg=slate, fg="#e4eee8",
+                 justify=tk.LEFT).pack(anchor=tk.W, padx=16, pady=5)
+        self._log_count_var = tk.StringVar(value="Activity log")
+        tk.Button(sc, textvariable=self._log_count_var, command=self._show_log_window,
+                  font=("Trebuchet MS", 10), bg="#d9e9dc", fg=ink,
+                  relief=tk.FLAT, pady=8).pack(fill=tk.X, padx=10, pady=(28, 5))
+        tk.Button(sc, text="Advanced tools", command=self._show_advanced_tools,
+                  font=("Trebuchet MS", 10), bg="#d9e9dc", fg=ink,
+                  relief=tk.FLAT, pady=8).pack(fill=tk.X, padx=10, pady=5)
+        tk.Label(sc, text="Legacy active checks stay off until scope, "
+                 "network-state recovery and evidence are reliable.",
+                 font=("Trebuchet MS", 9), bg=slate, fg="#c6d9cf",
+                 wraplength=165, justify=tk.LEFT).pack(anchor=tk.W, padx=16, pady=(30, 10))
 
-        def _s(title, color):
-            tk.Label(sidebar, text=title, font=("Arial", 10, "bold"),
-                    bg="#34495e", fg=color).pack(pady=(12, 3), anchor=tk.W, padx=12)
-        legacy_active = {
-            "_auto_validate", "_check_saved", "_check_wps", "_manage_wordlists",
-            "_demo_wps", "_demo_dict",
-            "_demo_extract", "_demo_router", "_demo_deauth", "_demo_pmkid",
-            "_demo_evil_twin", "_demo_krack", "_demo_fragattacks", "_demo_pmf",
-            "_demo_dragonblood", "_demo_beacon_flood", "_demo_hidden_ssid",
-            "_demo_dns_security", "_demo_all", "_demo_mode", "_security_posture",
-            "_device_scan", "_standards", "_show_risk_score", "_remediation_report",
-            "_router_check", "_manual_analysis", "_scorecard", "_crack_time",
-            "_dict_attack", "_pwd_analysis", "_exposure_check", "_show_remediation",
-        }
-        def _b(text, cmd, bg="#2980b9", bold=False):
-            if cmd.__name__ in legacy_active:
-                return
-            def invoke():
-                cmd()
-            tk.Button(sidebar, text=text, command=invoke, font=("Arial", 10, "bold" if bold else "normal"),
-                      bg=bg, fg="white", relief=tk.FLAT, padx=10, pady=4, cursor="hand2").pack(fill=tk.X, padx=8, pady=1)
+        ca = tk.Frame(cf, bg=paper)
+        ca.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        tk.Label(ca, text="Your assessment, one step at a time",
+                 font=("Georgia", 19, "bold"), bg=paper, fg=ink).pack(anchor=tk.W, pady=(2, 4))
+        tk.Label(ca, text="Select an owned AP. Confirm scope. Choose the proof that fits its security mode.",
+                 font=("Trebuchet MS", 10), bg=paper, fg=slate).pack(anchor=tk.W, pady=(0, 16))
+        grid = tk.Frame(ca, bg=paper)
+        grid.pack(fill=tk.X)
+        grid.columnconfigure(0, weight=1, uniform="steps")
+        grid.columnconfigure(1, weight=1, uniform="steps")
 
-        _s("ORGANIZATION AUDIT", "#2ecc71")
-        _b("Guided Owned Wi-Fi Audit", self._guided_audit, "#27ae60", True)
-        _b("Create / Load Engagement", self._engagement_dialog, "#27ae60", True)
-        _b("Add Selected AP to Scope", self._add_target, "#27ae60")
-        _b("Exclude a BSSID", self._exclude_bssid, "#27ae60")
-        _b("Assess Selected Network", self._assess_selected, "#27ae60", True)
-        _b("Review Finding", self._review_finding, "#27ae60")
-        _b("Track Remediation", self._track_remediation, "#27ae60")
-        _b("Assessment Coverage", self._show_coverage, "#27ae60")
-        _b("Assessment Plan", self._show_plan, "#27ae60")
-        _b("Audit My Saved Wi-Fi Key", self._audit_saved_wifi, "#27ae60", True)
-        _b("Check My Entered Key", self._audit_entered_wifi, "#27ae60")
-        _b("Capture WPA2 PMKID (Passive)", self._capture_wpa2_pmkid, "#27ae60", True)
-        _b("Verify WPA2 Capture (Offline)", self._verify_wpa2_capture, "#27ae60", True)
-        _b("Decepticon Handoff", self._decepticon_handoff, "#27ae60")
-        _s("LOCAL SOURCE & LOGS", "#3498db")
-        _b("New Local Engagement", self._new_local_engagement, "#2980b9")
-        _b("Add Authorized Folder", self._add_folder, "#2980b9")
-        _b("Inspect Repository", self._inspect_repository, "#2980b9", True)
-        _b("Triage Local Logs", self._triage_logs, "#2980b9")
-        _s("OWNED DOMAIN", "#e67e22")
-        _b("New Domain Engagement", self._new_domain_engagement, "#d35400")
-        _b("Add Domain to Scope", self._add_domain, "#d35400")
-        _b("Exclude Domain", self._exclude_domain, "#d35400")
-        _b("DNS & TLS Check", self._inspect_domain, "#d35400", True)
-        _s("STEP 1: DISCOVER", "#3498db")
-        _b("Scan WiFi Networks", self._scan_wifi, "#3498db", True)
-        _b("Select Network", self._select_network, "#2ecc71")
-        _s("STEP 2: ANALYZE", "#e67e22")
-        _b("Auto-Validate Credentials", self._auto_validate, "#e74c3c", True)
-        _b("Manage Wordlists", self._manage_wordlists, "#e67e22")
-        _b("Saved Credential Check", self._check_saved)
-        _b("WPS Configuration", self._check_wps)
-        _b("Compromise Time Estimate", self._crack_time)
-        _b("Credential Strength Test", self._dict_attack)
-        _b("Deep Credential Analysis", self._pwd_analysis)
-        _b("Router Config", self._router_check)
-        _b("Connected Devices", self._device_scan)
-        _s("STEP 3: MY NETWORKS", "#9b59b6")
-        _b("Analyze My Network", self._manual_analysis, "#8e44ad")
-        _b("Exposure Database Check", self._exposure_check, "#8e44ad")
-        _b("All Networks Scorecard", self._scorecard, "#8e44ad")
-        _b("Security Posture Scan", self._security_posture, "#c0392b")
-        _b("Security Standards", self._standards, "#c0392b")
-        _b("Demo: WPS Config Test", self._demo_wps, "#e74c3c", True)
-        _b("Demo: Credential Validation", self._demo_dict, "#e74c3c")
-        _b("Demo: Credential Audit", self._demo_extract, "#e74c3c")
-        _b("Demo: Router Config Check", self._demo_router, "#e74c3c")
-        _b("Demo: Disconnect & Handshake", self._demo_deauth, "#e74c3c")
-        _b("RUN ALL DEMOS", self._demo_all, "#c0392b", True)
-        _b("One-Click Demo Mode", self._demo_mode, "#e74c3c", True)
-        _b("Risk Score Dashboard", self._show_risk_score, "#f39c12")
-        _b("PMKID Assessment (Clientless)", self._demo_pmkid, "#8e44ad")
-        _b("Evil Twin / Rogue AP", self._demo_evil_twin, "#8e44ad")
-        _b("KRACK Assessment (CVE-2017)", self._demo_krack, "#8e44ad")
-        _b("FragAttack Assessment (CVE-2020)", self._demo_fragattacks, "#8e44ad")
-        _b("PMF (802.11w) Detection", self._demo_pmf, "#8e44ad")
-        _b("WPA3 Dragonblood", self._demo_dragonblood, "#8e44ad")
-        _b("Beacon Density / Confusion", self._demo_beacon_flood, "#8e44ad")
-        _b("Hidden SSID Exposure", self._demo_hidden_ssid, "#8e44ad")
-        _b("DNS Security Analysis", self._demo_dns_security, "#8e44ad")
-        _s("STEP 5: REPORT", "#27ae60")
-        _b("Read-only Wireless Audit", self._full_audit, "#27ae60", True)
-        _b("Remediation Report", self._remediation_report, "#e67e22", True)
-        _b("Remediation Guide", self._show_remediation)
-        _b("Final Report", self._final_report, "#e67e22", True)
-        _b("Export Report", self._export_report)
-        _b("Settings", self._show_settings, "#7f8c8d")
-        _s("Legacy active checks disabled pending safety review", "#e67e22")
-        tk.Label(sidebar, text="", bg="#34495e").pack(pady=5)
+        def card(row, column, number, title, detail, actions):
+            frame = tk.Frame(grid, bg="#ffffff", highlightbackground="#c7d5c9",
+                             highlightthickness=1)
+            frame.grid(row=row, column=column, sticky="nsew", padx=6, pady=6)
+            tk.Label(frame, text=f"{number}  /  {title.upper()}",
+                     font=("Trebuchet MS", 10, "bold"), bg="#ffffff",
+                     fg="#246a56").pack(anchor=tk.W, padx=16, pady=(15, 6))
+            tk.Label(frame, text=detail, font=("Trebuchet MS", 10),
+                     bg="#ffffff", fg=ink, wraplength=max(230, (self.window_width - 300) // 2),
+                     justify=tk.LEFT).pack(anchor=tk.W, padx=16, pady=(0, 10))
+            for label, command in actions:
+                tk.Button(frame, text=label, command=command, bg="#246a56",
+                          fg="white", font=("Trebuchet MS", 10, "bold"),
+                          relief=tk.FLAT, pady=7).pack(fill=tk.X, padx=16, pady=(0, 10))
 
-        # Content area
-        ca = tk.Frame(cf, bg="#ecf0f1", relief=tk.RAISED, bd=2); ca.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True)
-        self.results_text = scrolledtext.ScrolledText(ca, font=("Consolas", 10),
-                                                       bg="#2c3e50", fg="#ecf0f1", wrap=tk.WORD)
-        self.results_text.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
+        card(0, 0, "01", "Discover", "Scan nearby networks and explicitly choose your company's AP.",
+             (("Scan & choose network", self._scan_wifi),))
+        card(0, 1, "02", "Assess", "Confirm authorization, then check advertised security without connecting.",
+             (("Assess owned network", self._guided_audit),))
+        card(1, 0, "03", "Prove", "Review the checks this network supports; no key is assumed from a scan.",
+             (("Choose proof check", self._show_proof_options),))
+        card(1, 1, "04", "Deliver", "Review evidence and gaps, then export the fix-and-retest report.",
+             (("View results & fixes", self._view_results),
+              ("Export client report", self._export_report)))
+
+        self._summary_var = tk.StringVar(
+            value="Ready to begin.\nNo network selected and no findings recorded. "
+                  "Scan an owned network to see supported checks."
+        )
+        summary = tk.Frame(ca, bg="#dce9df")
+        summary.pack(fill=tk.BOTH, expand=True, padx=6, pady=(15, 2))
+        tk.Label(summary, text="CURRENT PICTURE", font=("Trebuchet MS", 10, "bold"),
+                 bg="#dce9df", fg="#246a56").pack(anchor=tk.W, padx=17, pady=(14, 5))
+        tk.Label(summary, textvariable=self._summary_var, font=("Trebuchet MS", 11),
+                 bg="#dce9df", fg=ink, justify=tk.LEFT,
+                 wraplength=self.window_width - 300).pack(anchor=tk.W, padx=17, pady=(0, 15))
 
         # Progress bar
-        progress_frame = tk.Frame(main_frame, bg="#2c3e50", height=35)
-        progress_frame.pack(fill=tk.X, pady=(5, 0))
+        progress_frame = tk.Frame(main_frame, bg=ink, height=35)
+        progress_frame.pack(fill=tk.X)
         progress_frame.pack_propagate(False)
         self.progress_var = tk.DoubleVar(value=0)
         self.progress_bar = ttk.Progressbar(progress_frame, variable=self.progress_var, maximum=100)
@@ -225,13 +194,52 @@ class NetworkSecurityAuditor:
                                      padx=10, cursor="hand2", state=tk.DISABLED)
         self.cancel_btn.pack(side=tk.RIGHT, padx=(0, 5))
         self.progress_label = tk.Label(progress_frame, text="", font=("Arial", 9),
-                                        bg="#2c3e50", fg="#bdc3c7")
+                                        bg=ink, fg="#bdc3c7")
         self.progress_label.pack(side=tk.LEFT)
 
-        self.status_bar = tk.Label(main_frame, text="Ready - Click 'Scan WiFi Networks' to begin",
-                                   font=("Arial", 10), bg="#27ae60", fg="white", relief=tk.SUNKEN)
-        self.status_bar.pack(fill=tk.X, pady=(5, 0))
+        self.status_bar = tk.Label(main_frame, text="Ready - choose Scan & choose network",
+                                   font=("Trebuchet MS", 10), bg="#246a56", fg="white")
+        self.status_bar.pack(fill=tk.X)
         self._welcome()
+
+    def _show_log_window(self):
+        if self._log_window is not None and self._log_window.winfo_exists():
+            self._log_window.lift()
+            self._log_window.focus_set()
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Assessment activity")
+        dialog.geometry("880x590")
+        dialog.transient(self.root)
+        text = scrolledtext.ScrolledText(dialog, font=("Consolas", 10),
+                                        bg="#193c3e", fg="#f4f2e9", wrap=tk.WORD)
+        text.pack(fill=tk.BOTH, expand=True, padx=12, pady=12)
+        for entry in self._log_history:
+            text.insert(tk.END, entry + "\n")
+        text.see(tk.END)
+        self._log_window = dialog
+        self.results_text = text
+
+        def close():
+            self.results_text = None
+            self._log_window = None
+            dialog.destroy()
+
+        dialog.protocol("WM_DELETE_WINDOW", close)
+
+    def _view_results(self):
+        if not self.engagements.engagement:
+            messagebox.showinfo("Assessment results", "Assess an owned network or load an engagement first.")
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Findings, coverage and recommended fixes")
+        dialog.geometry("880x590")
+        dialog.transient(self.root)
+        text = scrolledtext.ScrolledText(dialog, font=("Consolas", 10),
+                                        bg="#f7f9f5", fg="#193c3e", wrap=tk.WORD)
+        text.pack(fill=tk.BOTH, expand=True, padx=12, pady=12)
+        text.insert(tk.END, self.engagements.report())
+        text.config(state=tk.DISABLED)
 
     # =====================================================================
     # Helpers
@@ -240,6 +248,9 @@ class NetworkSecurityAuditor:
     def _log(self, text):
         """Thread-safe logging via queue."""
         self._log_queue.put(text)
+
+    def _set_dashboard(self, text):
+        self._summary_var.set(text)
 
     def _process_log_queue(self):
         """Process log messages from the queue on the main thread."""
@@ -259,10 +270,39 @@ class NetworkSecurityAuditor:
                         self.cancel_btn.config(state=tk.DISABLED)
                     elif kind == "selection_reset":
                         self._update_indicator()
+                    elif kind == "scan_done":
+                        self._scan_running = False
+                        networks, error = value
+                        if error:
+                            self._log(error)
+                            self._status("Wi-Fi scan unavailable")
+                            self._set_dashboard(f"Scan unavailable.\n{error}")
+                        else:
+                            self.scanned_networks = networks
+                            self._log(self.wifi_scanner.format_scan_report(networks))
+                            try:
+                                self.session_logger.log_scan(len(networks), [])
+                            except OSError:
+                                self._log("Could not write the optional scan count log.")
+                            if networks:
+                                self._status(f"Found {len(networks)} networks - choose an owned one")
+                                self._set_dashboard(
+                                    f"{len(networks)} nearby network(s) observed. "
+                                    "Choose an owned SSID/BSSID to continue; nearby does not mean authorized."
+                                )
+                                self.root.after(0, self._select_network)
+                            else:
+                                self._log("No nearby networks were reported by Windows.")
+                                self._status("No Wi-Fi networks found")
+                                self._set_dashboard("No nearby Wi-Fi networks were reported by Windows.")
                     elif kind == "pmkid_progress":
                         dialog, attempts = value
                         if dialog.winfo_exists():
                             dialog.status_label.config(text=f"Checked {attempts:,} candidates...")
+                    elif kind == "candidate_progress":
+                        dialog, count = value
+                        if dialog.winfo_exists():
+                            dialog.status_label.config(text=f"Prepared {count:,} common candidates...")
                     elif kind == "pmkid_listening":
                         dialog, remaining = value
                         if dialog.winfo_exists():
@@ -277,18 +317,31 @@ class NetworkSecurityAuditor:
                         if cancelled.is_set() or (proof and proof.status == "cancelled"):
                             self._log("Offline verification cancelled. No finding recorded.")
                             self._status("Offline verification cancelled")
+                            self._set_dashboard("Offline proof cancelled. No finding was recorded.")
                         elif error:
                             self._log(f"Offline verification did not complete: {error}")
                             self._status("Offline verification failed")
+                            self._set_dashboard(f"Offline proof did not complete.\n{error}")
                         elif not self.engagements.engagement or self.engagements.engagement.id != engagement_id:
                             self._log("Offline result discarded: engagement changed.")
+                            self._set_dashboard("Offline proof discarded because the engagement changed.")
                         else:
                             try:
                                 self.engagements.record(proof.assessment())
                                 self._log(self.engagements.report())
                                 self._status("Offline WPA2 check recorded")
                                 if proof.status == "matched":
+                                    self._set_dashboard(
+                                        f"{proof.ssid} / {proof.bssid}: a candidate matched the scoped "
+                                        "PMKID record. Key shown privately; confirm capture provenance "
+                                        "before calling it a live-network finding."
+                                    )
                                     self._show_recovered_pmkid_key(proof)
+                                else:
+                                    self._set_dashboard(
+                                        f"{proof.ssid}: no candidate matched the bounded list. "
+                                        "The result is inconclusive, not a secure-password verdict."
+                                    )
                             except (OSError, ValueError, PermissionError) as exc:
                                 self._log(f"Could not record offline result: {exc}")
                     elif kind == "assessment_done":
@@ -297,6 +350,7 @@ class NetworkSecurityAuditor:
                         if error:
                             self._log(f"Assessment failed: {error}")
                             self._status("Assessment failed")
+                            self._set_dashboard(f"Assessment failed: {error}")
                         elif not self.engagements.engagement or self.engagements.engagement.id != engagement_id:
                             self._log("Assessment results discarded: engagement changed during the check.")
                         else:
@@ -305,17 +359,27 @@ class NetworkSecurityAuditor:
                                     self.engagements.record(result)
                                 self._log(self.engagements.report())
                                 self._status("Assessment recorded")
+                                self._set_dashboard(
+                                    f"{len(results)} scoped check(s) recorded. "
+                                    "View results for evidence, peer review and fixes."
+                                )
                             except (OSError, ValueError, PermissionError) as exc:
                                 self._log(f"Could not record assessment: {exc}")
                 else:
-                    self.results_text.insert(tk.END, msg + "\n")
-                    self.results_text.see(tk.END)
+                    self._log_history.append(msg)
+                    if len(self._log_history) > 400:
+                        self._log_history.pop(0)
+                    self._log_count_var.set(f"Activity log ({len(self._log_history)})")
+                    if self.results_text is not None and self.results_text.winfo_exists():
+                        self.results_text.insert(tk.END, msg + "\n")
+                        self.results_text.see(tk.END)
         except queue.Empty:
             pass
         self.root.after(100, self._process_log_queue)
 
     def _clear(self):
-        self.results_text.delete(1.0, tk.END)
+        # Keep earlier activity available in the pop-up when a new step starts.
+        pass
 
     def _status(self, msg):
         self._log_queue.put(("status", msg))
@@ -349,7 +413,7 @@ class NetworkSecurityAuditor:
             ssid = self.selected_network.get('ssid', 'Unknown')
             self.selected_label.config(text=f"SELECTED: {ssid}", bg="#27ae60", fg="white")
         else:
-            self.selected_label.config(text="No network selected - Run WiFi Scan first", bg="#e74c3c", fg="white")
+            self.selected_label.config(text="No network selected", bg="#b8523d", fg="white")
 
     def _need_sel(self):
         if not self.selected_network:
@@ -405,7 +469,8 @@ class NetworkSecurityAuditor:
             messagebox.showinfo("Guided audit", "First scan and select your organization's Wi-Fi network.")
             return
         if self.engagements.engagement and self.engagements.engagement.permits(self.selected_network):
-            self._assess_selected()
+            if self._assess_selected():
+                self._show_proof_options()
             return
         bssids = sorted({normalize_mac(b.get("bssid", ""))
                          for b in self.selected_network.get("bssids", [])} - {""})
@@ -445,7 +510,205 @@ class NetworkSecurityAuditor:
         except (OSError, ValueError) as exc:
             messagebox.showerror("Guided audit", str(exc))
             return
-        self._assess_selected()
+        if self._assess_selected():
+            self._show_proof_options()
+
+    def _show_proof_options(self):
+        if not self._need_sel():
+            return
+        network = self.selected_network
+        ssid = network["ssid"]
+        auth = network.get("authentication", "").lower()
+        try:
+            saved = ssid in list_saved_profiles()
+        except RuntimeError:
+            saved = False
+        capture_ready = False
+        if "wpa2" in auth and "personal" in auth:
+            try:
+                capture_ready = bool(capture_interfaces())
+            except (OSError, RuntimeError):
+                pass
+        findings = [
+            item for item in self.engagements.current_assessments()
+            if item.target == ssid and item.bssid in self.engagements.engagement.authorized_bssids(ssid)
+        ]
+        confirmed = sum(item.outcome == "confirmed" for item in findings)
+        unknown = sum(item.outcome in {"error", "inconclusive"} for item in findings)
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Choose the next useful check")
+        dlg.transient(self.root)
+        dlg.grab_set()
+        dlg.geometry("560x450")
+        tk.Label(dlg, text=f"{ssid}  |  {network.get('authentication', 'Unknown')}",
+                 font=("Arial", 13, "bold")).pack(padx=16, pady=(14, 6))
+        tk.Label(
+            dlg, text=f"Latest recorded checks: {confirmed} observed finding(s), "
+                      f"{unknown} inconclusive. A scan does not reveal a passphrase.",
+            wraplength=520, justify=tk.LEFT,
+        ).pack(padx=16, pady=6)
+
+        def option(label, action):
+            def run():
+                dlg.destroy()
+                action()
+            tk.Button(dlg, text=label, command=run, bg="#27ae60", fg="white",
+                      pady=5).pack(fill=tk.X, padx=22, pady=3)
+
+        if "personal" in auth and ("wpa2" in auth or "wpa3" in auth):
+            if saved:
+                option("Review this PC's saved Wi-Fi key", self._audit_saved_wifi)
+            option("Check a key supplied by the network owner", self._audit_entered_wifi)
+        if "wpa2" in auth and "personal" in auth:
+            if capture_ready:
+                option("Try passive PMKID proof (monitor adapter required)", self._capture_wpa2_pmkid)
+            else:
+                tk.Label(dlg, text="Passive PMKID capture unavailable here: Scapy and a "
+                         "configured monitor-mode adapter/driver are required.",
+                         wraplength=510, justify=tk.LEFT).pack(padx=20, pady=8)
+            option("Verify an already captured PMKID record", self._verify_wpa2_capture)
+        elif "wpa3" in auth:
+            tk.Label(dlg, text="WPA3-Personal: this tool cannot recover an unknown "
+                     "passphrase from a passive scan.", wraplength=510).pack(padx=20, pady=8)
+        elif "open" in auth:
+            tk.Label(dlg, text="Open network: there is no Wi-Fi passphrase to recover. "
+                     "Review the authentication finding and remediation.",
+                     wraplength=510).pack(padx=20, pady=8)
+        else:
+            tk.Label(dlg, text="The scan did not identify a supported WPA2-Personal "
+                     "credential proof path; check the AP's configuration.",
+                     wraplength=510).pack(padx=20, pady=8)
+        option("View all evidence, gaps and fixes", self._show_coverage)
+        tk.Button(dlg, text="Close", command=dlg.destroy).pack(pady=8)
+
+    def _show_advanced_tools(self):
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Advanced tools")
+        dlg.transient(self.root)
+        dlg.geometry("500x550")
+        canvas = tk.Canvas(dlg, highlightthickness=0)
+        scrollbar = tk.Scrollbar(dlg, orient=tk.VERTICAL, command=canvas.yview)
+        canvas.configure(yscrollcommand=scrollbar.set)
+        container = tk.Frame(canvas)
+        container.bind("<Configure>", lambda _event: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=container, anchor=tk.NW, width=475)
+        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+        groups = (
+            ("Engagement", (
+                ("Create / load engagement", self._engagement_dialog),
+                ("Select from last scan", lambda: self._select_network(start_audit=False)),
+                ("Add selected AP to scope", self._add_target),
+                ("Exclude a BSSID", self._exclude_bssid),
+                ("Assessment plan", self._show_plan),
+                ("Review finding", self._review_finding),
+                ("Track remediation", self._track_remediation),
+                ("Decepticon handoff", self._decepticon_handoff),
+            )),
+            ("Credential proof", (
+                ("Saved Wi-Fi key", self._audit_saved_wifi),
+                ("Owner-entered key", self._audit_entered_wifi),
+                ("Passive WPA2 PMKID capture", self._capture_wpa2_pmkid),
+                ("Import WPA2 PMKID record", self._verify_wpa2_capture),
+            )),
+            ("Owned source and logs", (
+                ("New local engagement", self._new_local_engagement),
+                ("Add authorized folder", self._add_folder),
+                ("Inspect repository", self._inspect_repository),
+                ("Triage local logs", self._triage_logs),
+            )),
+            ("Owned domain", (
+                ("New domain engagement", self._new_domain_engagement),
+                ("Add domain", self._add_domain),
+                ("Exclude domain", self._exclude_domain),
+                ("DNS and TLS check", self._inspect_domain),
+            )),
+            ("Other", (
+                ("Settings", self._show_settings),
+            )),
+        )
+        for heading, actions in groups:
+            tk.Label(container, text=heading, font=("Arial", 11, "bold")).pack(
+                anchor=tk.W, padx=16, pady=(14, 5))
+            for label, action in actions:
+                def run(callback=action):
+                    dlg.destroy()
+                    callback()
+                tk.Button(container, text=label, command=run, anchor=tk.W,
+                          padx=10, pady=3).pack(fill=tk.X, padx=16, pady=2)
+        tk.Label(container, text="Legacy attack routines remain in the source, but "
+                 "are not enabled: they need reliable scope, state restoration "
+                 "and credential-safe evidence before use.",
+                 wraplength=445, justify=tk.LEFT).pack(padx=16, pady=18)
+
+    def _choose_candidate_source(self):
+        try:
+            prepared_count = len(prepared_candidates(self.wordlist_dir, self.wordlist_manager))
+        except (OSError, ValueError):
+            prepared_count = 0
+        options = []
+        if prepared_count:
+            options.append((f"Use prepared candidates ({prepared_count:,})", "prepared"))
+        options.extend([
+            ("Download up to 5,000 common candidates", "download"),
+            ("Use a local text file", "file"),
+            ("Use only the small built-in list", "builtin"),
+        ])
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Choose offline candidate source")
+        dlg.transient(self.root)
+        dlg.grab_set()
+        tk.Label(
+            dlg, text="Candidates are checked against an authorized WPA2 PMKID only; "
+                      "they are not tried by connecting to the Wi-Fi network.",
+            wraplength=490, justify=tk.LEFT,
+        ).pack(padx=16, pady=12)
+        label = tk.StringVar(value=options[0][0])
+        ttk.Combobox(dlg, textvariable=label, values=[item[0] for item in options],
+                     state="readonly", width=48).pack(padx=16, pady=8)
+        chosen = []
+
+        def submit():
+            chosen.append(dict(options).get(label.get()))
+            dlg.destroy()
+
+        tk.Button(dlg, text="Continue", command=submit).pack(pady=10)
+        tk.Button(dlg, text="Cancel", command=dlg.destroy).pack(pady=(0, 12))
+        dlg.wait_window()
+        if not chosen or not chosen[0]:
+            return None
+        if chosen[0] == "download" and not messagebox.askyesno(
+            "Approve candidate download",
+            f"Download a bounded common-word list from\n{COMMON_URL}?\n"
+            "No SSID, capture or network key is sent to this source."
+        ):
+            return None
+        if chosen[0] == "file":
+            path = filedialog.askopenfilename(
+                title="Choose a UTF-8 candidate list (5,000 entries maximum)",
+                filetypes=[("Text wordlist", "*.txt"), ("All files", "*.*")],
+            )
+            return ("file", path) if path else None
+        return (chosen[0], None)
+
+    def _load_candidate_source(self, choice, dialog):
+        kind, path = choice
+        if kind == "file":
+            return path, None
+        if kind == "download":
+            try:
+                count = download_common_candidates(self.wordlist_dir)
+            except OSError:
+                raise RuntimeError(
+                    "Could not download the public list. Retry with built-in or local candidates."
+                ) from None
+            self._log_queue.put(("candidate_progress", (dialog, count)))
+        if kind == "builtin":
+            return None, builtin_candidates()
+        candidates = prepared_candidates(self.wordlist_dir, self.wordlist_manager)
+        if not candidates:
+            raise ValueError("No valid WPA2 candidates are available")
+        return None, candidates
 
     def _capture_wpa2_pmkid(self):
         if not self._need_sel() or self._assessment_running:
@@ -472,11 +735,8 @@ class NetworkSecurityAuditor:
         if interface not in interfaces:
             messagebox.showerror("Capture prerequisites", "Select an interface from the list.")
             return
-        wordlist = filedialog.askopenfilename(
-            title="Choose a UTF-8 candidate list (5,000 entries maximum)",
-            filetypes=[("Text wordlist", "*.txt"), ("All files", "*.*")],
-        )
-        if not wordlist:
+        candidate_choice = self._choose_candidate_source()
+        if candidate_choice is None:
             return
         if not messagebox.askyesno(
             "Authorize passive capture",
@@ -491,7 +751,7 @@ class NetworkSecurityAuditor:
         dialog = tk.Toplevel(self.root)
         dialog.title("Passive WPA2 PMKID capture")
         dialog.transient(self.root)
-        dialog.status_label = tk.Label(dialog, text="Listening for approved AP traffic...")
+        dialog.status_label = tk.Label(dialog, text="Preparing offline candidates...")
         dialog.status_label.pack(padx=20, pady=14)
 
         def cancel():
@@ -504,6 +764,7 @@ class NetworkSecurityAuditor:
 
         def worker():
             try:
+                wordlist, candidates = self._load_candidate_source(candidate_choice, dialog)
                 record = capture_pmkid(
                     interface, network, engagement, timeout=60, cancel=cancelled,
                     progress=lambda remaining: self._log_queue.put(
@@ -518,7 +779,7 @@ class NetworkSecurityAuditor:
                         lambda attempts: self._log_queue.put(
                             ("pmkid_progress", (dialog, attempts))
                         ),
-                        source="passively observed",
+                        source="passively observed", candidates=candidates,
                     )
                     error = ""
             except (OSError, ValueError, PermissionError, RuntimeError) as exc:
@@ -552,11 +813,8 @@ class NetworkSecurityAuditor:
                                         for b in network.get("bssids", [])}):
             messagebox.showerror("Offline WPA2 proof", "Capture SSID/BSSID is not the approved, selected AP.")
             return
-        wordlist = filedialog.askopenfilename(
-            title="Choose a UTF-8 candidate list (5,000 entries maximum)",
-            filetypes=[("Text wordlist", "*.txt"), ("All files", "*.*")],
-        )
-        if not wordlist:
+        candidate_choice = self._choose_candidate_source()
+        if candidate_choice is None:
             return
         if not messagebox.askyesno(
             "Confirm authorization",
@@ -570,7 +828,7 @@ class NetworkSecurityAuditor:
         dialog = tk.Toplevel(self.root)
         dialog.title("Offline WPA2 verification")
         dialog.transient(self.root)
-        dialog.status_label = tk.Label(dialog, text="Checking bounded candidates...")
+        dialog.status_label = tk.Label(dialog, text="Preparing offline candidates...")
         dialog.status_label.pack(padx=20, pady=14)
 
         def cancel():
@@ -583,12 +841,14 @@ class NetworkSecurityAuditor:
 
         def worker():
             try:
-                proof = verify_offline_pmkid(
-                    capture, wordlist, network, engagement, cancelled,
+                wordlist, candidates = self._load_candidate_source(candidate_choice, dialog)
+                proof = verify_record(
+                    record, wordlist, network, engagement, cancelled,
                     lambda attempts: self._log_queue.put(("pmkid_progress", (dialog, attempts))),
+                    candidates=candidates,
                 )
                 error = ""
-            except (OSError, ValueError, PermissionError) as exc:
+            except (OSError, ValueError, PermissionError, RuntimeError) as exc:
                 proof, error = None, str(exc)
             self._log_queue.put(("pmkid_done", (engagement.id, proof, error, dialog, cancelled)))
 
@@ -959,8 +1219,24 @@ class NetworkSecurityAuditor:
             ])
             self._log("\n".join(lines))
             self._status(f"Read-only assessment complete: {self.selected_network['ssid']}")
+            fixes = list(dict.fromkeys(result.recommendation for result in results
+                                      if result.outcome == "confirmed" and result.recommendation))
+            findings = sum(result.outcome == "confirmed" for result in results)
+            inconclusive = sum(result.outcome in {"error", "inconclusive"} for result in results)
+            summary = (
+                f"{self.selected_network['ssid']} | "
+                f"{len(results)} advertised-security checks | {findings} observed findings | "
+                f"{inconclusive} inconclusive.\n"
+            )
+            summary += ("Fix first: " + "; ".join(fixes[:2]) + ".\n") if fixes else (
+                "No weakness found in these limited scan fields; other checks remain untested.\n"
+            )
+            self._set_dashboard(summary + "Choose a proof check for credential evidence, "
+                                "or view the full findings and coverage.")
+            return True
         except (OSError, ValueError, PermissionError) as exc:
             messagebox.showerror("Assessment", str(exc))
+            return False
 
     def _add_target(self):
         from tkinter import simpledialog
@@ -1116,16 +1392,16 @@ class NetworkSecurityAuditor:
         self._clear(); self._log("""
 NETWORK SECURITY AUDITOR
 
-WORKFLOW:
-  STEP 1 -> Click 'Scan WiFi Networks' to discover nearby networks
-  STEP 2 -> Select an owned network; choose Guided Owned Wi-Fi Audit
-  STEP 3 -> Confirm scope and assess the AP's advertised security
-  STEP 4 -> Audit a saved or owner-entered key; optionally check breach exposure
-  STEP 5 -> Record redacted proof, request peer review, and assign fixes
-  STEP 6 -> Retest and export a report with verified findings and coverage gaps
+START HERE:
+  1. Scan & choose your organization's network.
+  2. Confirm written scope once. Advertised Wi-Fi security is assessed.
+  3. Pick an applicable password-proof check from the suggested next steps.
+  4. Review findings and export the evidence and remediation report.
 
-Scanning alone cannot reveal an unknown WPA2/WPA3 key. No network is joined.
-QUICK START: Click 'Scan WiFi Networks' to begin.
+Advanced tools contain scope editing, peer review, local files and domain checks.
+Older attack routines still exist in source but are disabled in this UI because
+some change Wi-Fi state or misstate results. No network is joined automatically.
+Scanning alone cannot reveal an unknown WPA2/WPA3 key.
 """)
 
     # =====================================================================
@@ -1133,41 +1409,47 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
     # =====================================================================
 
     def _scan_wifi(self):
+        if self._scan_running or self._assessment_running:
+            self._log("Finish the current task before starting another scan.")
+            return
+        self._scan_running = True
+        self.scanned_networks = []
+        self.selected_network = None
+        self._update_indicator()
         self._clear(); self._status("Scanning WiFi networks...")
+        self._set_dashboard("Scanning nearby networks. No network will be assessed without your selection.")
         self._log("SCANNING WIFI NETWORKS...\n")
         def w():
             try:
                 ready, reason = wifi_scan_readiness()
                 if not ready:
-                    self._log(reason)
-                    self._status("Wi-Fi adapter unavailable")
+                    self._log_queue.put(("scan_done", ([], reason)))
                     return
                 r = subprocess.run(['netsh', 'wlan', 'show', 'networks', 'mode=bssid'],
                                  capture_output=True, text=True, timeout=20)
                 if r.returncode != 0:
-                    self._log("Scan failed. Check the Wi-Fi adapter, WLAN service, and permissions.")
-                    self._status("Scan failed")
+                    self._log_queue.put(("scan_done", (
+                        [], "Scan failed. Check the Wi-Fi adapter, WLAN service, and permissions."
+                    )))
                     return
-                self.scanned_networks = self.wifi_scanner.parse_networks(r.stdout)
-                self.selected_network = None
-                self._log_queue.put(("selection_reset", None))
-                self._log(self.wifi_scanner.format_scan_report(self.scanned_networks))
-                self.session_logger.log_scan(len(self.scanned_networks), [])
-                if self.scanned_networks:
-                    self._log(f"\nFound {len(self.scanned_networks)} networks")
-                    self._log("NEXT: Select the observed network again before assessing.")
-                    self._status(f"Scan complete - {len(self.scanned_networks)} networks found")
-                else:
-                    self._log("No networks found"); self._status("No networks found")
-            except Exception as e:
-                self._log(f"Error: {str(e)}"); self._status("Scan failed")
+                self._log_queue.put(("scan_done", (self.wifi_scanner.parse_networks(r.stdout), "")))
+            except (OSError, ValueError, subprocess.SubprocessError):
+                self._log_queue.put(("scan_done", ([], "Wi-Fi scan could not complete.")))
         threading.Thread(target=w, daemon=True).start()
 
-    def _select_network(self):
+    def _select_network(self, start_audit=True):
         if not self.scanned_networks:
             self._clear(); self._log("No networks scanned yet. Click 'Scan WiFi Networks' first.")
             self._status("Scan first"); return
 
+        selectable = [
+            net for net in self.scanned_networks
+            if net.get("ssid") and any(normalize_mac(b.get("bssid", ""))
+                                       for b in net.get("bssids", []))
+        ]
+        if not selectable:
+            self._log("No network has both an SSID and BSSID; assessment cannot establish scope.")
+            return
         self._clear()
         self._log("SELECT NETWORK TO ANALYZE\n" + "="*60 + "\n")
         self._log(self.wifi_scanner.format_scan_report(self.scanned_networks))
@@ -1179,7 +1461,7 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
                  bg="#34495e", fg="#ecf0f1").pack(pady=15)
 
         choices = []
-        for i, net in enumerate(self.scanned_networks):
+        for i, net in enumerate(selectable):
             ssid = net.get('ssid', 'Unknown'); auth = net.get('authentication', 'Unknown')
             bssids = net.get('bssids', [])
             signal = bssids[0].get('signal', 'N/A') if bssids else 'N/A'
@@ -1192,15 +1474,22 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
 
         def select():
             idx = choices.index(sv.get())
-            self.selected_network = self.scanned_networks[idx]
+            self.selected_network = selectable[idx]
             ssid = self.selected_network.get('ssid', 'Unknown')
             dlg.destroy()
             self._clear()
             self._log(f"SELECTED NETWORK: {ssid}\n{'='*60}")
             self._log(self.wifi_scanner.format_single_network(self.selected_network))
             self._log(f"\nAll analysis now focused on: {ssid}")
-            self._log("NEXT: Choose Guided Owned Wi-Fi Audit to authorize and assess this AP.")
+            self._log("NEXT: Confirm written authorization for this AP to assess it.")
+            self._set_dashboard(
+                f"Selected: {ssid} | {self.selected_network.get('authentication', 'Unknown')} | "
+                f"{self.selected_network.get('encryption', 'Unknown')}.\n"
+                "Confirm scope to assess advertised settings; no password has been tested."
+            )
             self._update_indicator(); self._status(f"Selected: {ssid}")
+            if start_audit:
+                self.root.after(0, self._guided_audit)
 
         tk.Button(dlg, text="Select This Network", command=select,
                   font=("Arial", 12, "bold"), bg="#27ae60", fg="white",

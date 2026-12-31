@@ -10,6 +10,7 @@ from unittest.mock import patch
 from core.engagement import EngagementStore
 from core.offline_pmkid import (
     MAX_CAPTURE_BYTES, MAX_WORDLIST_BYTES, load_pmkid_record, verify_offline_pmkid,
+    verify_record,
 )
 
 
@@ -69,6 +70,13 @@ class OfflinePMKIDTests(unittest.TestCase):
         self.wordlist.write_bytes(b"x" * (MAX_WORDLIST_BYTES + 1))
         with self.assertRaises(ValueError):
             verify_offline_pmkid(self.capture, self.wordlist, self.network, self.store.engagement)
+
+    def test_prepared_candidates_verify_without_an_intermediate_file(self):
+        record = load_pmkid_record(self.capture)
+        proof = verify_record(record, None, self.network, self.store.engagement,
+                              candidates=["differentkey", "password"])
+        self.assertEqual(proof.status, "matched")
+        self.assertEqual(proof.attempts, 2)
 
     def test_scope_auth_and_cancel_are_enforced_before_guesses(self):
         self.network["bssids"][0]["bssid"] = "aa:bb:cc:dd:ee:ff"

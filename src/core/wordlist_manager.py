@@ -4,6 +4,7 @@ import os
 import sqlite3
 import urllib.request
 import urllib.error
+from contextlib import closing
 from datetime import datetime
 
 
@@ -15,7 +16,7 @@ class WordlistManager:
         self._init_db()
 
     def _init_db(self):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             conn.execute('''CREATE TABLE IF NOT EXISTS passwords (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 password TEXT NOT NULL UNIQUE, length INTEGER,
@@ -30,11 +31,11 @@ class WordlistManager:
             conn.commit()
 
     def count(self):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             return conn.execute('SELECT COUNT(*) FROM passwords').fetchone()[0]
 
     def get_passwords(self, limit=None):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             sql = 'SELECT password FROM passwords ORDER BY id' + (' LIMIT ?' if limit else '')
             rows = conn.execute(sql, (limit,) if limit else ()).fetchall()
             passwords = [r[0] for r in rows]
@@ -42,11 +43,22 @@ class WordlistManager:
             return _BUILTIN_WORDLIST
         return passwords
 
+    def get_candidate_passwords(self, limit):
+        """Read only passphrase-sized entries from the existing local database."""
+        if not 1 <= limit <= 5_000:
+            raise ValueError("Candidate count must be between 1 and 5,000")
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+            rows = conn.execute(
+                'SELECT password FROM passwords WHERE length BETWEEN 8 AND 63 '
+                'ORDER BY id LIMIT ?', (limit,),
+            ).fetchall()
+        return [row[0] for row in rows]
+
     def has_wordlists(self):
         return self.count() > 0
 
     def get_stats(self):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             total = conn.execute('SELECT COUNT(*) FROM passwords').fetchone()[0]
             sources = conn.execute(
                 'SELECT name, password_count, last_updated FROM sources ORDER BY name').fetchall()
@@ -57,7 +69,7 @@ class WordlistManager:
     def download_wordlist(self, url, source_name, log_callback=None):
         def log(msg):
             if log_callback: log_callback(msg)
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             existing = conn.execute(
                 'SELECT last_updated FROM sources WHERE name=?', (source_name,)).fetchone()
             if existing:
@@ -81,7 +93,7 @@ class WordlistManager:
     def update_source(self, source_name, log_callback=None):
         def log(msg):
             if log_callback: log_callback(msg)
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             row = conn.execute('SELECT url FROM sources WHERE name=?', (source_name,)).fetchone()
             if not row:
                 log(f"   Source '{source_name}' not found")
@@ -108,7 +120,7 @@ class WordlistManager:
             if log_callback: log_callback(msg)
         imported = 0
         batch = []
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             for pw in passwords:
                 batch.append((pw, len(pw), source_name))
                 if len(batch) >= 5000:
@@ -149,7 +161,7 @@ class WordlistManager:
             return 0
 
     def search_password(self, password):
-        with sqlite3.connect(self.db_path) as conn:
+        with closing(sqlite3.connect(self.db_path)) as conn, conn:
             row = conn.execute(
                 'SELECT password, source, date_added FROM passwords WHERE password=?', (password,)).fetchone()
             return {'password': row[0], 'source': row[1], 'date_added': row[2]} if row else None
@@ -167,3 +179,7 @@ _BUILTIN_WORDLIST = [
     "0987654321", "12121212", "11223344", "12344321", "charlie", "donald",
     "michael", "andrew", "jennifer", "michelle", "baseball", "starwars",
 ]
+
+
+def builtin_candidates():
+    return list(_BUILTIN_WORDLIST)

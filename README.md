@@ -7,10 +7,18 @@ A comprehensive Windows application for WiFi network security analysis and remed
 The supported workflow includes a read-only, operator-scoped wireless
 assessment, bounded offline source/log checks, and an opt-in DNS/TLS check
 for an exact owned public domain. No attack agent or container runtime is used.
-Scan and select a network, then choose **Guided Owned Wi-Fi Audit** to confirm
-the SSID and observed BSSID you are authorized to assess. It creates a
-24-hour engagement and immediately shows the read-only results and fixes;
-there is no need to navigate through separate setup and assessment buttons.
+Choose **Scan & choose network**, pick the owned network, then confirm the
+SSID and observed BSSID you are authorized to assess. The guided flow creates
+a 24-hour engagement, immediately shows read-only results and fixes, and
+suggests only applicable proof checks (saved/owner-provided key, optional
+passive PMKID observation or imported PMKID for WPA2-Personal).
+The main window has four assessment cards and an evidence summary. The
+**Activity log** opens in a separate window and retains messages between
+steps; **View results & fixes** opens the full engagement report. Less common
+scope, peer-review, local-file and domain actions are in **Advanced tools**.
+The legacy active modules still exist in source, but
+are not enabled in the GUI because they can change Wi-Fi state or produce
+unverified results.
 Add other owned APs to the same
 engagement with "Add Selected AP to Scope"; exclude any BSSID that must not
 be assessed. An SSID never authorizes a different BSSID by itself.
@@ -21,11 +29,13 @@ assigned for remediation. Change the router configuration yourself, rescan,
 select the network again, and assess to verify the observed change.
 Reports export only engagement observations, not the legacy session log.
 
-**Audit My Saved Wi-Fi Key** is the practical, opt-in credential check. On
+The guided **Review this PC's saved Wi-Fi key** option is the opt-in local
+credential check when the selected SSID has a matching saved profile. On
 Windows, choose a profile already saved on this PC; the tool reads only that
 profile with `netsh wlan show profile ... key=clear`, displays the key masked
 in a temporary dialog, and offers a hold-to-reveal button and specific
-remediation advice. **Check My Entered Key** analyzes a passphrase you supply
+remediation advice. The **Check a key supplied by the network owner** option
+analyzes a passphrase you supply
 when no profile is saved. Neither path saves the raw key or adds it to
 reports/session logs. Closing the dialog clears its displayed
 field; Python/Tk memory is not guaranteed to be securely erased. A missing
@@ -52,8 +62,14 @@ configuration independently before representing it as a live-network finding.
 **Verify WPA2 Capture (Offline)** is a separate, opt-in proof for some weak
 WPA2-Personal keys that are *not* saved on this PC. Select and authorize the
 network first, then import **one** standard `WPA*01*...` PMKID record in
-`.22000`/`.hc22000` text format for that exact SSID/BSSID and a UTF-8 candidate
-list (up to 5,000 entries / 1 MB). The verifier checks candidates locally,
+`.22000`/`.hc22000` text format for that exact SSID/BSSID. The app offers
+a small built-in candidate set, previously imported local wordlists, a
+local UTF-8 file (up to 5,000 entries / 1 MB), or an explicitly approved
+download of up to 5,000 candidates from the fixed SecLists Top 10K source
+over HTTPS. The bounded public cache is stored under the ignored `wordlists/`
+folder; no target SSID or key is sent during that download. The verifier
+checks candidates against the PMKID offline, **not by connecting to the AP**;
+it never retries Wi-Fi authentication for each candidate. It
 allows cancellation and only shows a key in a temporary masked dialog if it
 cryptographically matches the imported PMKID. The report records the artifact
 SHA-256 and number of attempts, never the matched key. A miss is
@@ -124,7 +140,8 @@ matching is not sufficient to safely authorize active radio or router operations
 
 Engagement records are stored under `%LOCALAPPDATA%\NetworkSecurityAuditor` on
 Windows. Retain them securely; they include network identifiers and operator
-names. Load an existing engagement by its ID using "Create / Load Engagement".
+names. Load an existing engagement by its ID using "Create / load engagement"
+under Advanced tools.
 Each new engagement expires after 24 hours.
 
 See [LOCAL_FEATURE_PLAN.md](LOCAL_FEATURE_PLAN.md) for the delivered local
@@ -201,12 +218,11 @@ run.bat
 
 ## How to Use
 
-1. **Scan**: Click "Scan WiFi Networks" to discover all nearby networks
-2. **Select**: Click "Select Network" and pick which one to analyze
-3. **Authorize and analyze**: Choose "Guided Owned Wi-Fi Audit" and confirm ownership and BSSID
-4. **Review**: Inspect the immediate read-only results and have a different operator verify findings
-5. **Remediate**: Assign verified findings, update your equipment, rescan, reselect, and retest
-6. **Export**: View coverage and export the engagement report as HTML, JSON, or text
+1. **Scan and choose**: Click "Scan & choose network" and select an owned SSID
+2. **Authorize and analyze**: Confirm written scope and the observed BSSID; read-only checks run
+3. **Prove and review**: Choose an applicable proof check and an offline candidate source; have a different operator verify findings
+4. **Remediate**: Assign verified findings in Advanced tools, update equipment, rescan and retest
+5. **Deliver**: Open "View results & fixes" or export HTML, JSON or text; use "Activity log" for run details
 
 Run offline unit tests with `PYTHONPATH=src python -m unittest discover -s tests`.
 

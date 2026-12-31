@@ -62,9 +62,17 @@ feature parity with Decepticon or proof that a target is secure.
     M1 PMKID for the approved BSSID for at most 60 seconds. No mode/channel
     changes, deauthentication, association or packet persistence. A missing
     PMKID is inconclusive; hardware operation remains unvalidated.
+15. [x] Guided dashboard: scan opens network selection, scoped read-only checks
+    run after written-scope confirmation, and context-aware proof options are
+    suggested for the selected security mode. Advanced actions live behind
+    one button; activity is retained in a pop-up log, not the main pane.
+16. [x] Bounded offline candidates: re-use previously imported lists or built-ins,
+    select a local file, or explicitly download at most 5,000 common candidates
+    from a fixed HTTPS source. Check candidates only against an authorized
+    WPA2-Personal PMKID. Legacy live attempts remain disabled.
 
 Validation: `PYTHONPATH=src python -B -m unittest discover -s tests -v`
-passes 39 tests; 1 symlink-child test is skipped where Windows does not
+passes 46 tests; 1 symlink-child test is skipped where Windows does not
 permit creating directory links. The GUI module imports and source parses.
 The desktop GUI and a real authorized domain have **not** been exercised
 end-to-end in this session. Any previously opened Tk window predates these
