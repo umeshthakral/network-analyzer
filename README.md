@@ -7,8 +7,11 @@ A comprehensive Windows application for WiFi network security analysis and remed
 The supported workflow includes a read-only, operator-scoped wireless
 assessment, bounded offline source/log checks, and an opt-in DNS/TLS check
 for an exact owned public domain. No attack agent or container runtime is used.
-Scan and select a network, then create an engagement for an SSID and observed
-BSSID that you are authorized to assess. Add other owned APs to the same
+Scan and select a network, then choose **Guided Owned Wi-Fi Audit** to confirm
+the SSID and observed BSSID you are authorized to assess. It creates a
+24-hour engagement and immediately shows the read-only results and fixes;
+there is no need to navigate through separate setup and assessment buttons.
+Add other owned APs to the same
 engagement with "Add Selected AP to Scope"; exclude any BSSID that must not
 be assessed. An SSID never authorizes a different BSSID by itself.
 "Assess Selected Network" records authentication and cipher observations
@@ -45,6 +48,22 @@ different reviewer must verify findings before they enter that summary.
 Reviewer identity is self-declared in this local app. A breach match alone
 does not establish that the AP currently uses that key; confirm its current
 configuration independently before representing it as a live-network finding.
+
+**Verify WPA2 Capture (Offline)** is a separate, opt-in proof for some weak
+WPA2-Personal keys that are *not* saved on this PC. Select and authorize the
+network first, then import **one** standard `WPA*01*...` PMKID record in
+`.22000`/`.hc22000` text format for that exact SSID/BSSID and a UTF-8 candidate
+list (up to 5,000 entries / 1 MB). The verifier checks candidates locally,
+allows cancellation and only shows a key in a temporary masked dialog if it
+cryptographically matches the imported PMKID. The report records the artifact
+SHA-256 and number of attempts, never the matched key. A miss is
+**inconclusive**, not evidence that the network is secure. This app does not
+capture PMKIDs, disconnect clients, join networks or generate artifacts.
+Collection requires separately authorized equipment/tools and a compatible
+adapter; not every AP yields a usable PMKID. `WPA*02` EAPOL handshakes, WPA3,
+enterprise authentication, and 64-hex-character raw PSKs are **not**
+supported. Confirm the capture actually came from the owned AP and that the
+key is still current before presenting this as a live-network finding.
 
 For a non-wireless audit, choose **New Local Engagement** and authorize a
 repository or log folder, or **New Domain Engagement** and authorize one
@@ -167,8 +186,8 @@ run.bat
 
 1. **Scan**: Click "Scan WiFi Networks" to discover all nearby networks
 2. **Select**: Click "Select Network" and pick which one to analyze
-3. **Authorize**: Create an engagement with your organization, operator, and owned BSSID
-4. **Analyze**: Run "Assess Selected Network", then review observations with a different operator
+3. **Authorize and analyze**: Choose "Guided Owned Wi-Fi Audit" and confirm ownership and BSSID
+4. **Review**: Inspect the immediate read-only results and have a different operator verify findings
 5. **Remediate**: Assign verified findings, update your equipment, rescan, reselect, and retest
 6. **Export**: View coverage and export the engagement report as HTML, JSON, or text
 

@@ -28,6 +28,7 @@ from core.engagement import EngagementStore, normalize_domain
 from core.domain_checks import assess_domain
 from core.local_checks import assess_logs, assess_repository
 from core.network_utils import normalize_mac
+from core.offline_pmkid import load_pmkid_record, verify_offline_pmkid
 from core.saved_wifi_audit import (
     assess_wifi_credential, list_saved_profiles, read_saved_passphrase, review_passphrase,
 )
@@ -135,6 +136,7 @@ class NetworkSecurityAuditor:
                       bg=bg, fg="white", relief=tk.FLAT, padx=10, pady=4, cursor="hand2").pack(fill=tk.X, padx=8, pady=1)
 
         _s("ORGANIZATION AUDIT", "#2ecc71")
+        _b("Guided Owned Wi-Fi Audit", self._guided_audit, "#27ae60", True)
         _b("Create / Load Engagement", self._engagement_dialog, "#27ae60", True)
         _b("Add Selected AP to Scope", self._add_target, "#27ae60")
         _b("Exclude a BSSID", self._exclude_bssid, "#27ae60")
@@ -145,6 +147,7 @@ class NetworkSecurityAuditor:
         _b("Assessment Plan", self._show_plan, "#27ae60")
         _b("Audit My Saved Wi-Fi Key", self._audit_saved_wifi, "#27ae60", True)
         _b("Check My Entered Key", self._audit_entered_wifi, "#27ae60")
+        _b("Verify WPA2 Capture (Offline)", self._verify_wpa2_capture, "#27ae60", True)
         _b("Decepticon Handoff", self._decepticon_handoff, "#27ae60")
         _s("LOCAL SOURCE & LOGS", "#3498db")
         _b("New Local Engagement", self._new_local_engagement, "#2980b9")
@@ -254,6 +257,32 @@ class NetworkSecurityAuditor:
                         self.cancel_btn.config(state=tk.DISABLED)
                     elif kind == "selection_reset":
                         self._update_indicator()
+                    elif kind == "pmkid_progress":
+                        dialog, attempts = value
+                        if dialog.winfo_exists():
+                            dialog.status_label.config(text=f"Checked {attempts:,} candidates...")
+                    elif kind == "pmkid_done":
+                        self._assessment_running = False
+                        engagement_id, proof, error, dialog, cancelled = value
+                        if dialog.winfo_exists():
+                            dialog.destroy()
+                        if cancelled.is_set() or (proof and proof.status == "cancelled"):
+                            self._log("Offline verification cancelled. No finding recorded.")
+                            self._status("Offline verification cancelled")
+                        elif error:
+                            self._log(f"Offline verification did not complete: {error}")
+                            self._status("Offline verification failed")
+                        elif not self.engagements.engagement or self.engagements.engagement.id != engagement_id:
+                            self._log("Offline result discarded: engagement changed.")
+                        else:
+                            try:
+                                self.engagements.record(proof.assessment())
+                                self._log(self.engagements.report())
+                                self._status("Offline WPA2 check recorded")
+                                if proof.status == "matched":
+                                    self._show_recovered_pmkid_key(proof)
+                            except (OSError, ValueError, PermissionError) as exc:
+                                self._log(f"Could not record offline result: {exc}")
                     elif kind == "assessment_done":
                         self._assessment_running = False
                         engagement_id, results, error = value
@@ -362,6 +391,148 @@ class NetworkSecurityAuditor:
             self._log(f"Engagement created: {engagement.id}\nExpires: {expiry}")
         except (OSError, ValueError) as exc:
             messagebox.showerror("Engagement", str(exc))
+
+    def _guided_audit(self):
+        if not self.selected_network:
+            messagebox.showinfo("Guided audit", "First scan and select your organization's Wi-Fi network.")
+            return
+        if self.engagements.engagement and self.engagements.engagement.permits(self.selected_network):
+            self._assess_selected()
+            return
+        bssids = sorted({normalize_mac(b.get("bssid", ""))
+                         for b in self.selected_network.get("bssids", [])} - {""})
+        if not bssids:
+            messagebox.showerror("Guided audit", "No usable BSSID was found for this network.")
+            return
+        if self.engagements.engagement and not messagebox.askyesno(
+            "Switch engagement",
+            "This network is not in the currently loaded engagement. "
+            "Create a new one? The existing engagement stays saved on disk."
+        ):
+            return
+        organization = simpledialog.askstring("Guided audit", "Organization:", parent=self.root)
+        operator = simpledialog.askstring("Guided audit", "Authorized operator:", parent=self.root)
+        if not organization or not operator:
+            return
+        bssid = simpledialog.askstring(
+            "Guided audit", f"Owned BSSID from this scan:\n{', '.join(bssids)}",
+            initialvalue=bssids[0] if len(bssids) == 1 else "",
+            parent=self.root,
+        )
+        if not bssid:
+            return
+        bssid = normalize_mac(bssid)
+        if bssid not in bssids:
+            messagebox.showerror("Guided audit", "BSSID must match one in the selected scan.")
+            return
+        if not messagebox.askyesno(
+            "Confirm authorization",
+            f"Confirm written authorization to assess {self.selected_network['ssid']} ({bssid}) "
+            f"for {organization}. This performs only read-only checks; it does not recover passwords."
+        ):
+            return
+        try:
+            expiry = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()
+            self.engagements.create(organization, operator, self.selected_network["ssid"], bssid, expiry)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Guided audit", str(exc))
+            return
+        self._assess_selected()
+
+    def _verify_wpa2_capture(self):
+        if not self._need_sel() or self._assessment_running:
+            return
+        network = self.selected_network
+        if "wpa2" not in network.get("authentication", "").lower() or \
+                "personal" not in network.get("authentication", "").lower():
+            messagebox.showinfo("Offline WPA2 proof", "Only WPA2-Personal PMKID records are supported.")
+            return
+        capture = filedialog.askopenfilename(
+            title="Choose one authorized WPA2 PMKID record",
+            filetypes=[("PMKID record", "*.22000 *.hc22000"), ("All files", "*.*")],
+        )
+        if not capture:
+            return
+        try:
+            record = load_pmkid_record(capture)
+        except (OSError, ValueError) as exc:
+            messagebox.showerror("Offline WPA2 proof", str(exc))
+            return
+        if (record.ssid != network["ssid"]
+                or record.bssid not in self.engagements.engagement.authorized_bssids(record.ssid)
+                or record.bssid not in {normalize_mac(b.get("bssid", ""))
+                                        for b in network.get("bssids", [])}):
+            messagebox.showerror("Offline WPA2 proof", "Capture SSID/BSSID is not the approved, selected AP.")
+            return
+        wordlist = filedialog.askopenfilename(
+            title="Choose a UTF-8 candidate list (5,000 entries maximum)",
+            filetypes=[("Text wordlist", "*.txt"), ("All files", "*.*")],
+        )
+        if not wordlist:
+            return
+        if not messagebox.askyesno(
+            "Confirm authorization",
+            f"Confirm written authorization for offline password verification of "
+            f"{record.ssid} ({record.bssid}). The app will NOT capture radio traffic, "
+            "disconnect Wi-Fi or join a network. The imported record's origin must be validated separately."
+        ):
+            return
+        engagement = self.engagements.engagement
+        cancelled = threading.Event()
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Offline WPA2 verification")
+        dialog.transient(self.root)
+        dialog.status_label = tk.Label(dialog, text="Checking bounded candidates...")
+        dialog.status_label.pack(padx=20, pady=14)
+
+        def cancel():
+            cancelled.set()
+            dialog.status_label.config(text="Stopping after the current candidate...")
+
+        tk.Button(dialog, text="Cancel", command=cancel).pack(pady=10)
+        dialog.protocol("WM_DELETE_WINDOW", cancel)
+        self._assessment_running = True
+
+        def worker():
+            try:
+                proof = verify_offline_pmkid(
+                    capture, wordlist, network, engagement, cancelled,
+                    lambda attempts: self._log_queue.put(("pmkid_progress", (dialog, attempts))),
+                )
+                error = ""
+            except (OSError, ValueError, PermissionError) as exc:
+                proof, error = None, str(exc)
+            self._log_queue.put(("pmkid_done", (engagement.id, proof, error, dialog, cancelled)))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _show_recovered_pmkid_key(self, proof):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Privately verified WPA2 candidate")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        tk.Label(dialog, text=f"Offline match for {proof.ssid} ({proof.bssid})").pack(padx=16, pady=12)
+        key_field = tk.Entry(dialog, show="*", width=48)
+        key_field.insert(0, proof.password)
+        key_field.pack(padx=16, pady=5)
+        reveal = tk.Button(dialog, text="Hold to reveal matched key")
+        reveal.pack(pady=5)
+        reveal.bind("<ButtonPress-1>", lambda _event: key_field.config(show=""))
+        reveal.bind("<ButtonRelease-1>", lambda _event: key_field.config(show="*"))
+        reveal.bind("<Leave>", lambda _event: key_field.config(show="*"))
+        dialog.bind("<FocusOut>", lambda _event: key_field.config(show="*"))
+        tk.Label(
+            dialog, wraplength=530,
+            text="The candidate matched the imported PMKID. The key was not saved to the report. "
+                 "Confirm the capture came from this AP before claiming the current network uses this key.",
+        ).pack(padx=16, pady=10)
+
+        def close():
+            key_field.delete(0, tk.END)
+            dialog.destroy()
+
+        tk.Button(dialog, text="Close and clear display", command=close).pack(pady=10)
+        dialog.protocol("WM_DELETE_WINDOW", close)
 
     def _audit_saved_wifi(self):
         if not messagebox.askyesno(
@@ -682,9 +853,24 @@ class NetworkSecurityAuditor:
             return
         try:
             self.engagements.observe(self.selected_network)
-            for result in assess_wireless(self.selected_network, self.engagements.engagement):
+            results = assess_wireless(self.selected_network, self.engagements.engagement)
+            for result in results:
                 self.engagements.record(result)
-            self._log(self.engagements.report())
+            lines = [f"READ-ONLY ASSESSMENT: {self.selected_network['ssid']}",
+                     f"Engagement: {self.engagements.engagement.id}"]
+            for result in results:
+                lines.append(f"[{result.outcome.upper()}] {result.check_id} on {result.bssid}")
+                lines.append(f"  Evidence: {result.evidence}")
+                if result.recommendation:
+                    lines.append(f"  Fix/check: {result.recommendation}")
+            lines.extend([
+                "Not assessed: WPS, PMF, router access, device access, or unknown Wi-Fi passwords.",
+                "For credential evidence, audit a locally saved or owner-entered key; "
+                "a scan alone cannot reveal a WPA2/WPA3 password.",
+                "For the full history and coverage gaps, choose Assessment Coverage or Export Report.",
+            ])
+            self._log("\n".join(lines))
+            self._status(f"Read-only assessment complete: {self.selected_network['ssid']}")
         except (OSError, ValueError, PermissionError) as exc:
             messagebox.showerror("Assessment", str(exc))
 
@@ -844,8 +1030,8 @@ NETWORK SECURITY AUDITOR
 
 WORKFLOW:
   STEP 1 -> Click 'Scan WiFi Networks' to discover nearby networks
-  STEP 2 -> Select an owned network and create its scoped engagement
-  STEP 3 -> Assess the AP's advertised security
+  STEP 2 -> Select an owned network; choose Guided Owned Wi-Fi Audit
+  STEP 3 -> Confirm scope and assess the AP's advertised security
   STEP 4 -> Audit a saved or owner-entered key; optionally check breach exposure
   STEP 5 -> Record redacted proof, request peer review, and assign fixes
   STEP 6 -> Retest and export a report with verified findings and coverage gaps
@@ -866,12 +1052,14 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
                 r = subprocess.run(['netsh', 'wlan', 'show', 'networks', 'mode=bssid'],
                                  capture_output=True, text=True, timeout=20)
                 if r.returncode != 0:
-                    self._log("Scan failed. Run as Administrator."); self._status("Scan failed"); return
+                    self._log("Scan failed. Check the Wi-Fi adapter, WLAN service, and permissions.")
+                    self._status("Scan failed")
+                    return
                 self.scanned_networks = self.wifi_scanner.parse_networks(r.stdout)
                 self.selected_network = None
                 self._log_queue.put(("selection_reset", None))
                 self._log(self.wifi_scanner.format_scan_report(self.scanned_networks))
-                self.session_logger.log_scan(len(self.scanned_networks), self.scanned_networks)
+                self.session_logger.log_scan(len(self.scanned_networks), [])
                 if self.scanned_networks:
                     self._log(f"\nFound {len(self.scanned_networks)} networks")
                     self._log("NEXT: Select the observed network again before assessing.")
@@ -918,7 +1106,7 @@ QUICK START: Click 'Scan WiFi Networks' to begin.
             self._log(f"SELECTED NETWORK: {ssid}\n{'='*60}")
             self._log(self.wifi_scanner.format_single_network(self.selected_network))
             self._log(f"\nAll analysis now focused on: {ssid}")
-            self._log("NEXT: Run any analysis module from Step 2")
+            self._log("NEXT: Choose Guided Owned Wi-Fi Audit to authorize and assess this AP.")
             self._update_indicator(); self._status(f"Selected: {ssid}")
 
         tk.Button(dlg, text="Select This Network", command=select,

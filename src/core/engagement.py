@@ -20,13 +20,15 @@ CHECK_CATALOG = {
     "wireless.cipher": "Missing Wi-Fi cipher details (passive)",
     "wireless.credential_pattern": "Owner-provided key: local weak-pattern check (opt-in)",
     "wireless.credential_breach": "Owner-provided key: public breach match (opt-in)",
+    "wireless.offline_pmkid_match": "WPA2-Personal PMKID: bounded offline candidate check (opt-in)",
     "wireless.wps": "WPS configuration (requires validated integration)",
     "wireless.pmf": "Protected management frames (requires validated integration)",
     "router.configuration": "Router configuration (requires owned-device integration)",
     "external.exposure": "External exposure (requires domain/IP authorization)",
 }
 PASSIVE_CHECKS = ("wireless.authentication", "wireless.tkip", "wireless.cipher")
-CREDENTIAL_CHECKS = ("wireless.credential_pattern", "wireless.credential_breach")
+CREDENTIAL_CHECKS = ("wireless.credential_pattern", "wireless.credential_breach",
+                     "wireless.offline_pmkid_match")
 LOCAL_CHECKS = {
     "repository": ("source.credential_pattern", "source.unsafe_pattern", "source.dependencies"),
     "logs": ("log.auth_failures", "log.error_burst"),
@@ -545,6 +547,7 @@ class EngagementStore:
                  f"Observed findings awaiting review: {len(pending)}",
                  f"Checks not tested: {untested}",
                  "An owner-supplied/saved key does not prove the AP currently uses it or that traffic revealed it.",
+                 "An offline PMKID match depends on the provenance of the imported capture.",
                  "A password not in a breach corpus is not proof it is safe.",
                  ""]
         priority = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "INFO": 3}

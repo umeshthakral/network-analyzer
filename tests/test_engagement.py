@@ -35,6 +35,15 @@ class EngagementTests(unittest.TestCase):
         self.assertEqual(result[0].outcome, "not_detected")
         self.assertEqual(result[0].bssid, "AA:BB:CC:DD:EE:FF")
 
+    def test_netsh_header_is_not_a_selectable_network(self):
+        output = ("Interface name : Wi-Fi\nThere are 2 networks currently visible.\n\n"
+                  + SCAN
+                  + "SSID 2 : Guest\n    Authentication : Open\n    Encryption : None\n"
+                  + "    BSSID 1 : 00:11:22:33:44:55\n")
+        networks = WiFiSecurityScanner().parse_networks(output)
+        self.assertEqual([item["ssid"] for item in networks], ["Office", "Guest"])
+        self.assertEqual(networks[0]["bssids"][0]["bssid"], "aa:bb:cc:dd:ee:ff")
+
     def test_matching_ssid_with_other_bssid_is_denied(self):
         self.network["bssids"][0]["bssid"] = "00:11:22:33:44:55"
         with self.assertRaises(PermissionError):

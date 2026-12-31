@@ -7,24 +7,27 @@ import re
 class WiFiSecurityScanner:
     def parse_networks(self, output):
         networks = []
-        current = {}
+        current = None
         bssids = []
-        for line in output.split('\n'):
+        for line in output.splitlines():
             line = line.strip()
-            if line.startswith('SSID'):
-                if current:
+            ssid = re.match(r'^SSID\s+\d+\s*:\s*(.*)$', line)
+            if ssid:
+                if current is not None:
                     current['bssids'] = bssids
                     networks.append(current)
-                current = {'ssid': line.split(':', 1)[1].strip() if ':' in line else 'Unknown'}
+                current = {'ssid': ssid.group(1)}
                 bssids = []
-            elif line.startswith('BSSID'):
+            elif current is None:
+                continue
+            elif re.match(r'^BSSID\s+\d+\s*:', line):
                 bssids.append({'bssid': line.split(':', 1)[1].strip() if ':' in line else ''})
-            elif ':' in line and current is not None:
+            elif ':' in line:
                 key = line.split(':', 1)[0].strip().lower()
                 value = line.split(':', 1)[1].strip()
                 if bssids: bssids[-1][key] = value
                 else: current[key] = value
-        if current:
+        if current is not None:
             current['bssids'] = bssids
             networks.append(current)
         return networks

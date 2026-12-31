@@ -17,7 +17,7 @@ into an IP/domain authorization or launch its agents automatically.
 | Recon and OSINT | Authorized wireless advertisement scan, opt-in exact-domain DNS/TLS checks | Broader separately scoped domains/IPs and rate-limited passive integrations |
 | Vulnerability research and source/dependency review | Bounded offline pattern checks and declared-dependency inventory without CVE claims | Validated SAST/SBOM tooling, advisory feed, reproducible vulnerability verification |
 | Web/application, cloud and directory assessments | Not implemented | Per-domain specialists, test accounts, credentials storage and independent scopes |
-| Wireless and IoT active assessment | Disabled legacy modules | Approved radio hardware, target binding, isolation, rate limits and restoration tests |
+| Wireless and IoT active assessment | Disabled legacy modules; bounded offline verification of imported WPA2 PMKID records only | Approved radio hardware, target binding, isolation, rate limits and restoration tests |
 | ICS/OT and mobile | Not implemented | Dedicated lab and owner-approved operating procedures; never probe production OT by default |
 | C2, persistence, phishing and post-exploitation | Not implemented | Separate red-team deployment with written RoE, isolation and deconfliction |
 | Model/provider routing and specialist agents | Not implemented | Sandboxed runtime, explicit data-sharing consent, cost limits and prompt-injection defenses |

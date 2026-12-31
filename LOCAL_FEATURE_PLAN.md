@@ -51,9 +51,15 @@ feature parity with Decepticon or proof that a target is secure.
     of a match, and separate pending from independently reviewed findings in
     the report. A positive match proves exposure of an owner-provided key in
     that corpus; it is not proof of Wi-Fi password recovery or network entry.
+13. [x] Bounded offline WPA2-Personal PMKID verification: import one
+    operator-provided `WPA*01` record for the selected, approved SSID/BSSID,
+    check at most 5,000 candidate passphrases without any live Wi-Fi operation,
+    privately reveal only a cryptographic match and export redacted evidence.
+    Missing capture, stronger keys, unsupported handshakes and WPA3 cannot be
+    classified as safe. Capture collection and origin validation are external.
 
 Validation: `PYTHONPATH=src python -B -m unittest discover -s tests -v`
-passes 30 tests; 1 symlink-child test is skipped where Windows does not
+passes 35 tests; 1 symlink-child test is skipped where Windows does not
 permit creating directory links. The GUI module imports and source parses.
 The desktop GUI and a real authorized domain have **not** been exercised
 end-to-end in this session. Any previously opened Tk window predates these
